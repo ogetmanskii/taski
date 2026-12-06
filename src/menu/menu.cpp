@@ -9,6 +9,8 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include <format>
+#include <functional>
 
 #define NOMINMAX
 #include <Windows.h>
@@ -415,6 +417,8 @@ bool Show(const std::function<void(std::vector<MenuItem>&)>& buildMenu,
     Console::ClearScreen();  // один раз при входе: содержимое шелла уезжает в scrollback
     state.Render();
 
+    size_t refreshedTimes = 0;
+
     while (true) {
       switch (MenuKey key = ReadKey()) {
         case MenuKey::Escape:
@@ -448,8 +452,13 @@ bool Show(const std::function<void(std::vector<MenuItem>&)>& buildMenu,
 
         case MenuKey::Refresh: {
           buildMenu(items);
+          refreshedTimes++;
+          if (refreshedTimes > 1) {
+            state.notice = std::format("menu refreshed (x{})", refreshedTimes);
+          } else {
+            state.notice = "menu refreshed";
+          }
           state.ClampState();
-          state.notice = "menu refreshed";
           break;
         }
 
