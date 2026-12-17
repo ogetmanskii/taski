@@ -355,7 +355,7 @@ struct MenuState {
       auto it = numbers.find(pos);
       bool isSelected = it != numbers.end();
 
-      std::string cursorMark = isCursor ? Color::Cyan("▶") : " ";
+      std::string cursorMark = isCursor ? Color::Cyan("●") : " ";
 
       std::string box;
       if (isSelected) {
