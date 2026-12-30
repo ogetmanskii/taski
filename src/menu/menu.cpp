@@ -44,7 +44,9 @@ constexpr std::string_view ERASE_LINE_SEQ = "\033[K";
 constexpr std::string_view HIDE_CURSOR_SEQ = "\033[?25l";
 constexpr std::string_view SHOW_CURSOR_SEQ = "\033[?25h";
 
-enum class MenuKey { None, Up, Down, Left, Right, Enter, Escape, Space, Refresh, Quit, Resize, End };
+// Exit — поток ввода закрыт (ReadKey больше не возвращает событий), а не
+// клавиша End: End — это переход курсора в конец меню.
+enum class MenuKey { None, Up, Down, Left, Right, Enter, Escape, Space, Refresh, Quit, Resize, PageUp, PageDown, Home, End, Exit };
 
 // RawModeGuard включает raw-режим консоли на время отрисовки и опроса меню и
 // восстанавливает прежний режим при выходе из области видимости (в том числе
@@ -130,6 +132,14 @@ MenuKey ReadKey() {
         return MenuKey::Escape;
       case VK_SPACE:
         return MenuKey::Space;
+      case VK_PRIOR:
+        return MenuKey::PageUp;
+      case VK_NEXT:
+        return MenuKey::PageDown;
+      case VK_HOME:
+        return MenuKey::Home;
+      case VK_END:
+        return MenuKey::End;
       case 0x51:  // 'Q'
         if (key.uChar.UnicodeChar == L'q' || key.uChar.UnicodeChar == L'Q') {
           return MenuKey::Quit;
@@ -144,7 +154,7 @@ MenuKey ReadKey() {
         break;
     }
   }
-  return MenuKey::End;
+  return MenuKey::Exit;
 }
 
 // VisibleRows возвращает количество строк списка, помещающихся в терминал.
@@ -272,6 +282,31 @@ struct MenuState {
     }
   }
 
+  // GoToEdge перемещает курсор к началу (pos = 0) или к концу (pos = total-1)
+  // списка без заворота.
+  void GoToEdge(int pos) {
+    int total = static_cast<int>(items.size());
+    if (total == 0) {
+      return;
+    }
+    cursor = std::clamp(pos, 0, total - 1);
+  }
+
+  // MoveCursorPage перемещает курсор на экран вниз (d > 0) или вверх (d < 0)
+  // без заворота. rows — размер экрана из VisibleRows; если весь список
+  // умещается в один экран (rows >= total), переход совпадает с End/Home.
+  void MoveCursorPage(int d, int rows) {
+    int total = static_cast<int>(items.size());
+    if (total == 0) {
+      return;
+    }
+    if (rows >= total) {
+      cursor = d > 0 ? total - 1 : 0;
+      return;
+    }
+    GoToEdge(cursor + d * rows);
+  }
+
   // ScrollWindow сдвигает окно так, чтобы курсор всегда был видимым.
   void ScrollWindow(int total, int rows) {
     if (rows <= 0) {
@@ -389,7 +424,10 @@ struct MenuState {
 }  // namespace
 
 // Возвращает true, если что-то выбрано в меню.
-// Навигация: стрелки вверх/вниз — курсор, вправо — отметить, влево — снять
+// Навигация: стрелки вверх/вниз — курсор, PgUp/PgDn — курсор на экран
+// (размер экрана зависит от высоты терминала; если весь список умещается в
+// один экран, PgDn/PgUp работают как End/Home), Home/End — начало/конец
+// списка, вправо — отметить, влево — снять
 // отметку, enter — запустить отмеченные в порядке выбора (или текущий пункт,
 // если не отмечено ничего), r — перестроить меню, esc/q — выход.
 // ioCursor — позиция курсора между отрисовками: стартовое значение задаёт
@@ -423,7 +461,7 @@ bool Show(const std::function<void(std::vector<MenuItem>&)>& buildMenu,
       switch (MenuKey key = ReadKey()) {
         case MenuKey::Escape:
         case MenuKey::Quit:
-        case MenuKey::End:
+        case MenuKey::Exit:
           ioCursor = state.cursor;
           return anySelected;
 
@@ -433,6 +471,22 @@ bool Show(const std::function<void(std::vector<MenuItem>&)>& buildMenu,
 
         case MenuKey::Down:
           state.MoveCursor(1);
+          break;
+
+        case MenuKey::PageUp:
+          state.MoveCursorPage(-1, VisibleRows(static_cast<int>(items.size())));
+          break;
+
+        case MenuKey::PageDown:
+          state.MoveCursorPage(1, VisibleRows(static_cast<int>(items.size())));
+          break;
+
+        case MenuKey::Home:
+          state.GoToEdge(0);
+          break;
+
+        case MenuKey::End:
+          state.GoToEdge(static_cast<int>(items.size()) - 1);
           break;
 
         case MenuKey::Right:
