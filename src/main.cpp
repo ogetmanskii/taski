@@ -13,13 +13,15 @@
 #include "ApplicationContext.hpp"
 #include "Pipeline.hpp"
 #include "Plan.hpp"
+#include "Runtime.hpp"
 #include "args/args.hpp"
 #include "console/Color.hpp"
 #include "console/Console.hpp"
 #include "menu/MenuLoop.hpp"
 #include "parser/DotEnvParser.hpp"
 #include "parser/EnvironmentParser.hpp"
-#include "processes/Processes.hpp"
+#include "platform/WindowsProcesses.hpp"
+#include "platform/WindowsShellRunner.hpp"
 #include "service/Service.hpp"
 #include "task/Task.hpp"
 #include "version.h"
@@ -37,14 +39,14 @@ void PutEnv(const std::pair<std::string, std::string>& envPair) {
   }
 }
 
-void StartAllServices(ApplicationContext& ctx) {
-  Pipeline pipeline(ctx);
+void StartAllServices(ApplicationContext& ctx, Runtime& runtime) {
+  Pipeline pipeline(ctx, runtime);
   Plan::PlanStartAllServices(ctx, pipeline);
   pipeline.Execute();
 }
 
-void StopAllServices(ApplicationContext& ctx) {
-  Pipeline pipeline(ctx);
+void StopAllServices(ApplicationContext& ctx, Runtime& runtime) {
+  Pipeline pipeline(ctx, runtime);
   Plan::PlanStopAllServices(ctx, pipeline);
   pipeline.Execute();
 }
@@ -128,7 +130,7 @@ void PrintTasks(ApplicationContext& ctx) {
   }
 }
 
-void PrintServiceStatuses(ApplicationContext& ctx) {
+void PrintServiceStatuses(ApplicationContext& ctx, Runtime& runtime) {
   if (ctx.GetServices().empty()) {
     Info("There is no defined services");
     return;
@@ -139,7 +141,7 @@ void PrintServiceStatuses(ApplicationContext& ctx) {
     serviceGroups[service->definition.group].push_back(service.get());
   }
 
-  auto activeProcesses = GetActiveProcesses();
+  auto activeProcesses = runtime.processManager.GetActiveProcesses();
   for (auto& pair : serviceGroups) {
     auto& services = pair.second;
     if (pair.first) {
@@ -173,19 +175,19 @@ void PrintServiceStatuses(ApplicationContext& ctx) {
   }
 }
 
-void ExecuteCommands(ApplicationContext& ctx, const Args& args) {
+void ExecuteCommands(ApplicationContext& ctx, const Args& args, Runtime& runtime) {
   if (args.menu) {
-    Menu::RunLoop(ctx);
+    Menu::RunLoop(ctx, runtime);
   } else if (args.listCommand) {
     PrintServices(ctx);
     PrintTasks(ctx);
   } else if (args.printStatus) {
-    PrintServiceStatuses(ctx);
+    PrintServiceStatuses(ctx, runtime);
   } else if (args.upCommand) {
     if (args.upServicesList.empty()) {
-      StartAllServices(ctx);
+      StartAllServices(ctx, runtime);
     } else {
-      Pipeline pipeline(ctx);
+      Pipeline pipeline(ctx, runtime);
       for (auto& name : args.upServicesList) {
         auto* service = ctx.GetService(name);
         if (!service) {
@@ -197,9 +199,9 @@ void ExecuteCommands(ApplicationContext& ctx, const Args& args) {
     }
   } else if (args.downCommand) {
     if (args.downServicesList.empty()) {
-      StopAllServices(ctx);
+      StopAllServices(ctx, runtime);
     } else {
-      Pipeline pipeline(ctx);
+      Pipeline pipeline(ctx, runtime);
       for (auto& name : args.downServicesList) {
         auto* service = ctx.GetService(name);
         if (!service) {
@@ -210,7 +212,7 @@ void ExecuteCommands(ApplicationContext& ctx, const Args& args) {
       pipeline.Execute();
     }
   } else if (!args.runList.empty()) {
-    Pipeline pipeline(ctx);
+    Pipeline pipeline(ctx, runtime);
     for (const auto& taskName : args.runList) {
       auto* task = ctx.GetTask(taskName);
       if (!task) {
@@ -277,16 +279,21 @@ int main(int argc, char* argv[]) {
 
   ApplicationContext context(std::move(currentPath), std::move(env), std::move(services), std::move(tasks));
 
+  WindowsShellRunner shellRunner;
+  WindowsProcessManager processManager;
+  SystemClock clock;
+  Runtime runtime{shellRunner, processManager, clock};
+
   // Run
   if (args.HasSpecificCommands()) {
     try {
-      ExecuteCommands(context, args);
+      ExecuteCommands(context, args, runtime);
     } catch (const std::exception& e) {
       Console::Info("Error: {}", e.what());
       return 1;
     }
   } else {
-    Menu::RunLoop(context);
+    Menu::RunLoop(context, runtime);
   }
 
   return 0;

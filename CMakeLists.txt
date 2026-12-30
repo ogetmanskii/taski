@@ -24,42 +24,87 @@ configure_file(
 
 find_package(inja REQUIRED)
 find_package(yaml-cpp REQUIRED)
+find_package(Catch2 3 REQUIRED)
 
-add_executable(
-    cli 
-    "src/main.cpp"
-    "src/menu/Menu.cpp"
-    "src/util/StringUtils.cpp"
-    "src/args/Args.cpp"
-    "src/parser/EnvironmentParser.cpp" 
+enable_testing()
+include(Catch)
+
+add_library(devkit_core STATIC
+    "src/parser/EnvironmentParser.cpp"
     "src/parser/DotEnvParser.cpp"
+    "src/args/args.cpp"
+    "src/console/Color.cpp"
+    "src/menu/MenuState.cpp"
 )
-target_include_directories(cli PRIVATE 
+target_include_directories(devkit_core PUBLIC
     "${CMAKE_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/libs"
-    "${CMAKE_SOURCE_DIR}/build/generated"
 )
-target_compile_features(cli PRIVATE cxx_std_20)
-target_link_libraries(cli
+target_compile_features(devkit_core PUBLIC cxx_std_20)
+target_link_libraries(devkit_core PUBLIC
     pantor::inja
     yaml-cpp::yaml-cpp
 )
-set_target_properties(cli PROPERTIES
-    VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR}
-)
 
+if(WIN32)
+    add_library(devkit_platform_windows STATIC
+        "src/platform/WindowsProcesses.cpp"
+        "src/platform/WindowsConsole.cpp"
+        "src/platform/WindowsShellRunner.cpp"
+        "src/platform/WinStringUtils.cpp"
+        "src/platform/WinMenuInput.cpp"
+        "src/menu/menu.cpp"
+    )
+    target_link_libraries(devkit_platform_windows PUBLIC devkit_core)
+endif()
+
+add_executable(cli "src/main.cpp")
+target_include_directories(cli PRIVATE
+    "${CMAKE_BINARY_DIR}/generated"
+)
+target_link_libraries(cli devkit_core)
 if(WIN32)
     configure_file(
         "${CMAKE_SOURCE_DIR}/version/version.rc.in"
         "${CMAKE_BINARY_DIR}/generated/version.rc"
     )
-    target_sources(cli PRIVATE 
-        ${CMAKE_BINARY_DIR}/generated/version.rc
-        "src/platform/WindowsProcesses.cpp"
-        "src/platform/WindowsConsole.cpp"
-        "src/platform/WindowsShellRunner.cpp"
+    target_sources(cli PRIVATE ${CMAKE_BINARY_DIR}/generated/version.rc)
+    target_link_libraries(cli devkit_platform_windows)
+endif()
+set_target_properties(cli PROPERTIES
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}
+)
+
+add_executable(devkit_args_probe "tests/tools/args_probe.cpp")
+target_link_libraries(devkit_args_probe PRIVATE devkit_core)
+
+file(GLOB DEVKIT_UNIT_TEST_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/tests/unit/*.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/fakes/*.cpp"
+)
+add_executable(devkit_unit_tests ${DEVKIT_UNIT_TEST_SOURCES})
+target_include_directories(devkit_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}/tests/fakes")
+target_link_libraries(devkit_unit_tests PRIVATE
+    devkit_core
+    Catch2::Catch2WithMain
+)
+add_dependencies(devkit_unit_tests devkit_args_probe)
+target_compile_definitions(devkit_unit_tests PRIVATE
+    DEVKIT_ARGS_PROBE="$<TARGET_FILE:devkit_args_probe>"
+)
+catch_discover_tests(devkit_unit_tests PROPERTIES LABELS unit)
+
+if(WIN32)
+    file(GLOB DEVKIT_PLATFORM_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/platform/*.cpp")
+    add_executable(devkit_platform_tests ${DEVKIT_PLATFORM_TEST_SOURCES})
+    target_include_directories(devkit_platform_tests PRIVATE "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_link_libraries(devkit_platform_tests PRIVATE
+        devkit_core
+        devkit_platform_windows
+        Catch2::Catch2WithMain
     )
+    catch_discover_tests(devkit_platform_tests PROPERTIES LABELS platform RUN_SERIAL TRUE)
 endif()
 
 add_custom_command(

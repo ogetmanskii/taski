@@ -30,3 +30,29 @@ tasks:
       - configure
     cmds:
       - cmake --build build --config Debug
+  test:
+    desc: Run unit tests (Debug)
+    deps:
+      - build-debug
+    cmds:
+      - cmd: ctest --test-dir build -C Debug -L unit --output-on-failure
+        platforms: [windows]
+  test-release:
+    desc: Run unit tests (Release)
+    deps:
+      - build-release
+    cmds:
+      - cmd: ctest --test-dir build -C Release -L unit --output-on-failure
+        platforms: [windows]
+  test-platform:
+    desc: Run Windows platform integration tests (Debug)
+    deps:
+      - build-debug
+    cmds:
+      - cmd: ctest --test-dir build -C Debug -L platform --output-on-failure
+        platforms: [windows]
+  test-all:
+    desc: Run all tests (Debug)
+    deps:
+      - test
+      - test-platform

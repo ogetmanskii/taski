@@ -16,7 +16,7 @@ void EnableAnsiSupport() {
   SetConsoleMode(out, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
 }
 
-}
+}  // namespace
 
 void TransformUtf8Strings(bool transform) { setlocale(LC_ALL, transform ? ".ACP" : "C"); }
 

@@ -1,34 +1,37 @@
 #pragma once
 
-#include <chrono>
-#include <thread>
 #include <vector>
 
 #include "console/Console.hpp"
+#include "ports/IClock.hpp"
+#include "ports/IProcessManager.hpp"
 #include "processes/ProcessDescriptor.hpp"
 #include "processes/ProcessFilter.hpp"
 
 namespace devkit::Processes {
 
-std::vector<ProcessDescriptor> GetActiveProcesses();
+// Чистая проверка наличия процесса в уже полученном снимке.
+inline bool ProcessExists(std::vector<ProcessDescriptor>& processes, ProcessFilter& processFilter) {
+  for (auto& process : processes) {
+    if (processFilter.Matches(process)) {
+      return true;
+    }
+  }
+  return false;
+}
 
-bool ProcessExists(ProcessFilter& processFilter);
-
-bool ProcessExists(std::vector<ProcessDescriptor>& processes, ProcessFilter& processFilter);
-
-void TerminateProcesses(ProcessFilter& processFilter);
-
-inline void WaitForNoActiveProcess(ProcessFilter& processFilter) {
+// Циклы ожидания — переносимая логика поверх портов (fake clock в тестах).
+inline void WaitForNoActiveProcess(IProcessManager& processManager, IClock& clock, ProcessFilter& processFilter) {
   Console::Info("-- Wait: {}", processFilter.Describe());
-  while (Processes::ProcessExists(processFilter)) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  while (processManager.ProcessExists(processFilter)) {
+    clock.SleepMs(500);
   }
 }
 
-inline void WaitForActiveProcess(ProcessFilter& processFilter) {
+inline void WaitForActiveProcess(IProcessManager& processManager, IClock& clock, ProcessFilter& processFilter) {
   Console::Info("-- Wait: {}", processFilter.Describe());
-  while (!Processes::ProcessExists(processFilter)) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  while (!processManager.ProcessExists(processFilter)) {
+    clock.SleepMs(500);
   }
 }
 }  // namespace devkit::Processes

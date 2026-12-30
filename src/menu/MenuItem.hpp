@@ -34,7 +34,7 @@ class MenuItem {
 
   void MakeGray() {
     std::string& mutableTitle = const_cast<std::string&>(title);
-    mutableTitle = Color::Gray(mutableTitle);
+    mutableTitle = Console::Color::Gray(mutableTitle);
   }
 
   const std::string title;

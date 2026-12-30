@@ -1,7 +1,5 @@
 #pragma once
 
-#include <conio.h>
-
 #include <format>
 #include <memory>
 #include <string>
@@ -13,6 +11,7 @@
 #include "console/Console.hpp"
 #include "menu/Menu.hpp"
 #include "menu/MenuItem.hpp"
+#include "platform/MenuInput.hpp"
 #include "processes/Processes.hpp"
 #include "service/Service.hpp"
 
@@ -33,12 +32,12 @@ inline bool IsReturn(const char c) { return c == ENTER || c == ESCAPE; }
 
 namespace devkit::Menu {
 
-void RunLoop(ApplicationContext& context) {
+void RunLoop(ApplicationContext& context, Runtime& runtime) {
   ClearScreen();
   auto buildMenu = [&](std::vector<MenuItem>& menu) {
     size_t serviceCount = context.GetServices().size();
     size_t taskCount = context.GetTasks().size();
-    auto activeProcesses = GetActiveProcesses();
+    auto activeProcesses = runtime.processManager.GetActiveProcesses();
     menu.clear();
     menu.reserve(serviceCount + taskCount + 2);
     int startAllItemIdx = -1;
@@ -68,10 +67,9 @@ void RunLoop(ApplicationContext& context) {
             "",
             [&](ApplicationContext& ctx, Pipeline& pipeline) { Plan::PlanStartService(ctx, pipeline, *servicePtr); }));
       } else {
-        menu.push_back(
-            MenuItem(serviceName, "", [&](ApplicationContext& ctx, Pipeline& pipeline) {
-              Plan::PlanStartService(ctx, pipeline, *servicePtr);
-            }));
+        menu.push_back(MenuItem(serviceName, "", [&](ApplicationContext& ctx, Pipeline& pipeline) {
+          Plan::PlanStartService(ctx, pipeline, *servicePtr);
+        }));
       }
     }
     if (noInactiveServices && startAllItemIdx != -1) {
@@ -84,18 +82,19 @@ void RunLoop(ApplicationContext& context) {
       if (taskPtr->hidden) {
         continue;
       }
-      menu.push_back(MenuItem(taskPtr->name, taskPtr->description.value_or(""), [&](ApplicationContext& ctx, Pipeline& pipeline) {
-        Plan::PlanTask(ctx, pipeline, *taskPtr);
-      }));
+      menu.push_back(
+          MenuItem(taskPtr->name, taskPtr->description.value_or(""), [&](ApplicationContext& ctx, Pipeline& pipeline) {
+            Plan::PlanTask(ctx, pipeline, *taskPtr);
+          }));
     }
   };
 
   int menuCursor = 0;
   while (true) {
-    if (!Menu::Show(buildMenu, context, menuCursor)) {
+    if (!Menu::Show(buildMenu, context, runtime, menuCursor)) {
       break;
     }
-    while (!IsReturn(_getch())) {
+    while (!IsReturn(MenuInput::ReadChar())) {
     }
     ClearScreen();
   }

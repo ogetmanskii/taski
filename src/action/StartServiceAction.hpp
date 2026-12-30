@@ -14,7 +14,7 @@ class StartServiceAction : public Action {
   StartServiceAction(Service& service) : service(service) {}
 
   void Run(ApplicationContext& appCtx, Pipeline& pipeline) override {
-    service.Start(pipeline.RefreshActiveProcesses());
+    service.Start(pipeline.GetRuntime(), pipeline.RefreshActiveProcesses());
   }
 
   std::string Description() override { return "Start " + service.definition.name; }

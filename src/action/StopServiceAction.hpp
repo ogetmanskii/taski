@@ -14,7 +14,7 @@ class StopServiceAction : public Action {
   StopServiceAction(Service& service) : service(service) {}
 
   void Run(ApplicationContext& appCtx, Pipeline& pipeline) override {
-    service.Stop(pipeline.RefreshActiveProcesses());
+    service.Stop(pipeline.GetRuntime(), pipeline.RefreshActiveProcesses());
   }
 
   std::string Description() override { return "Stop " + service.definition.name; }

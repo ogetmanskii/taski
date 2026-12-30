@@ -6,7 +6,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace devkit::ShellRunner {
+namespace devkit {
 
 struct RunSpec {
   // Shell команда.
@@ -53,9 +53,7 @@ struct RunResult {
   std::optional<unsigned int> errorCode;
 };
 
-RunResult Run(const RunSpec spec);
-
-inline bool IsValidExitCode(RunResult runResult, std::vector<int> expectedExitCodes) {
+inline bool IsValidExitCode(const RunResult& runResult, const std::vector<int>& expectedExitCodes) {
   if (!runResult.exitCode) {
     return false;
   }
@@ -64,4 +62,13 @@ inline bool IsValidExitCode(RunResult runResult, std::vector<int> expectedExitCo
          (std::find(expectedExitCodes.begin(), expectedExitCodes.end(), exitCode) != expectedExitCodes.end());
 }
 
-}  // namespace devkit::ShellRunner
+// Порт запуска shell-команд. Реализация — платформенный адаптер.
+// Диспетч режимов (detachAfterSeconds/detachAfterMessage/wait) — внутри адаптера,
+// разные реализации ожидания — платформенная деталь.
+class IShellRunner {
+ public:
+  virtual ~IShellRunner() = default;
+  virtual RunResult Run(const RunSpec& spec) = 0;
+};
+
+}  // namespace devkit

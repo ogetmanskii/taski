@@ -26,10 +26,10 @@ class CheckServiceAction : public Action {
       auto status = service->Status(pipeline.RefreshActiveProcesses());
       if (status == ServiceStatus::DOWN) {
         Info("-- Start {}", serviceName);
-        service->Start(pipeline.ActiveProcesses());
+        service->Start(pipeline.GetRuntime(), pipeline.ActiveProcesses());
       }
     }
-    if (!service->WaitForHealthy()) {
+    if (!service->WaitForHealthy(pipeline.GetRuntime())) {
       throw std::runtime_error(serviceName + " not healthy");
     }
   }

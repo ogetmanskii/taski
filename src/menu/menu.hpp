@@ -9,8 +9,9 @@
 namespace devkit {
 
 class ApplicationContext;
+struct Runtime;
 
-}
+}  // namespace devkit
 
 namespace devkit::Menu {
 
@@ -21,6 +22,7 @@ namespace devkit::Menu {
 // состояниями сервисов on/off.
 bool Show(const std::function<void(std::vector<MenuItem>&)>& buildMenu,
           ApplicationContext& appContext,
+          Runtime& runtime,
           int& ioCursor);
 
-}
+}  // namespace devkit::Menu

@@ -5,10 +5,6 @@
 
 namespace devkit::Console::Color {
 
-namespace {
-bool noColor = false;
-}
-
 // Базовые цвета текста
 constexpr std::string_view RED = "\033[31m";
 constexpr std::string_view GREEN = "\033[32m";
@@ -33,25 +29,22 @@ constexpr std::string_view RESET = "\033[0m";
 constexpr std::string_view BG_RED = "\033[41m";
 constexpr std::string_view BG_GREEN = "\033[42m";
 
-inline void SetNoColorMode() { noColor = true; }
+// Состояние noColor хранится в одном TU (console/Color.cpp), поэтому
+// SetNoColorMode() действует на все translation units согласованно.
+void SetNoColorMode();
 
-inline std::string Colored(const std::string& text, const std::string_view& colorCode) {
-  if (noColor) {
-    return text;
-  }
-  return std::string(colorCode) + text + std::string(RESET);
-}
+std::string Colored(const std::string& text, const std::string_view& colorCode);
 
-inline std::string White(const std::string& text) { return Colored(text, WHITE); }
+std::string White(const std::string& text);
 
-inline std::string Green(const std::string& text) { return Colored(text, GREEN); }
+std::string Green(const std::string& text);
 
-inline std::string Red(const std::string& text) { return Colored(text, RED); }
+std::string Red(const std::string& text);
 
-inline std::string Cyan(const std::string& text) { return Colored(text, CYAN); }
+std::string Cyan(const std::string& text);
 
-inline std::string Yellow(const std::string& text) { return Colored(text, YELLOW); }
+std::string Yellow(const std::string& text);
 
-inline std::string Gray(const std::string& text) { return Colored(text, BRIGHT_BLACK); }
+std::string Gray(const std::string& text);
 
 }  // namespace devkit::Console::Color

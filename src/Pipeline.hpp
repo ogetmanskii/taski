@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <chrono>
 #include <exception>
@@ -11,18 +11,20 @@
 #include <memory>
 
 #include "ApplicationContext.hpp"
+#include "Runtime.hpp"
 #include "action/Action.hpp"
 #include "console/Color.hpp"
 #include "console/Console.hpp"
 #include "console/DurationFormatter.hpp"
 #include "processes/ProcessDescriptor.hpp"
-#include "processes/Processes.hpp"
 
 namespace devkit {
 
 class Pipeline {
  public:
-  Pipeline(ApplicationContext& appContext) : appContext(appContext) {}
+  Pipeline(ApplicationContext& appContext, Runtime& runtime) : appContext(appContext), runtime(runtime) {}
+
+  Runtime& GetRuntime() { return runtime; }
 
   bool InsertKey(const std::string& key) { return keys.insert(key).second; }
 
@@ -32,15 +34,15 @@ class Pipeline {
     postActions.push_back(std::make_pair(key, std::move(action)));
   }
 
-  std::vector<ProcessDescriptor>& ActiveProcesses() {
+  std::vector<Processes::ProcessDescriptor>& ActiveProcesses() {
     if (!activeProcesses) {
-      activeProcesses = GetActiveProcesses();
+      activeProcesses = runtime.processManager.GetActiveProcesses();
     }
     return *activeProcesses;
   }
 
-  std::vector<ProcessDescriptor>& RefreshActiveProcesses() {
-    activeProcesses = GetActiveProcesses();
+  std::vector<Processes::ProcessDescriptor>& RefreshActiveProcesses() {
+    activeProcesses = runtime.processManager.GetActiveProcesses();
     return *activeProcesses;
   }
 
@@ -82,9 +84,10 @@ class Pipeline {
   }
 
  private:
-  std::optional<std::vector<ProcessDescriptor>> activeProcesses;
+  std::optional<std::vector<Processes::ProcessDescriptor>> activeProcesses;
 
   ApplicationContext& appContext;
+  Runtime& runtime;
   std::vector<std::unique_ptr<Action>> actions;
   std::vector<std::pair<std::string /* key */, std::unique_ptr<Action>>> postActions;
   std::unordered_set<std::string> keys;

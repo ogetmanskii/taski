@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "ShellRunner.hpp"
+#include "Runtime.hpp"
 #include "util/StringUtils.hpp"
 
 namespace devkit {
@@ -52,23 +52,23 @@ struct Task {
   // exit-codes
   const std::vector<int> exitCodes;
 
-  void Run() const {
+  void Run(Runtime& runtime) const {
     std::string cwd = workingDirectory.value_or(std::filesystem::current_path()).string();
 
-    ShellRunner::RunSpec spec = {.command = StringUtils::JoinShellCommands(commands),
-                                 .workingDirectory = cwd,
-                                 .environment = env.value_or(std::unordered_map<std::string, std::string>()),
-                                 .utf8 = utf8,
-                                 .createNewProcessGroup = false,
-                                 .detachAfterSeconds = std::nullopt,
-                                 .detachAfterMessage = std::nullopt,
-                                 .timeoutSeconds = timeout};
+    RunSpec spec = {.command = StringUtils::JoinShellCommands(commands),
+                    .workingDirectory = cwd,
+                    .environment = env.value_or(std::unordered_map<std::string, std::string>()),
+                    .utf8 = utf8,
+                    .createNewProcessGroup = false,
+                    .detachAfterSeconds = std::nullopt,
+                    .detachAfterMessage = std::nullopt,
+                    .timeoutSeconds = timeout};
 
-    ShellRunner::RunResult result = ShellRunner::Run(spec);
+    RunResult result = runtime.shellRunner.Run(spec);
     if (result.timedOut) {
       throw std::runtime_error("Task " + name + " timed out");
     }
-    if (!ShellRunner::IsValidExitCode(result, exitCodes)) {
+    if (!IsValidExitCode(result, exitCodes)) {
       throw std::runtime_error("Task " + name + " exited with code: " + std::to_string(*result.exitCode));
     }
     if (result.errorCode) {

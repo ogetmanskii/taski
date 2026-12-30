@@ -7,15 +7,19 @@
 #include <string>
 #include <vector>
 
+#include "platform/WindowsProcesses.hpp"
 #include "processes/ProcessDescriptor.hpp"
 #include "processes/ProcessFilter.hpp"
 
-namespace devkit::Processes {
+namespace {
 
-using namespace PathUtils;
-using namespace WildcardMatcher;
+using namespace devkit;
+using namespace devkit::PathUtils;
+using namespace devkit::WildcardMatcher;
+using devkit::Processes::ProcessDescriptor;
+using devkit::Processes::ProcessFilter;
 
-static inline std::wstring ExtractArgs(const std::wstring& fullCmdLine) {
+std::wstring ExtractArgs(const std::wstring& fullCmdLine) {
   if (fullCmdLine.empty()) return L"";
 
   // Пропускаем путь к исполняемому файлу (может быть в кавычках или без)
@@ -42,7 +46,7 @@ static inline std::wstring ExtractArgs(const std::wstring& fullCmdLine) {
   return fullCmdLine.substr(startPos);
 }
 
-static inline ProcessDescriptor GetExtendedProcessInfo(DWORD processId) {
+ProcessDescriptor GetExtendedProcessInfo(DWORD processId) {
   typedef NTSTATUS(WINAPI * PNtQueryInformationProcess)(HANDLE, PROCESSINFOCLASS, PVOID, ULONG, PULONG);
   static HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
 
@@ -114,19 +118,7 @@ static inline ProcessDescriptor GetExtendedProcessInfo(DWORD processId) {
   return ProcessDescriptor(executablePath, commandLineArgs, workingDirectory);
 }
 
-// Получение полного пути к исполняемому файлу процесса
-static std::wstring GetProcessImagePath(DWORD processId) {
-  std::wstring path;
-  HANDLE hProcess = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, processId);
-
-  if (hProcess) {
-    CloseHandle(hProcess);
-  }
-
-  return path;
-}
-
-static std::vector<DWORD> GetActiveProcessIds() {
+std::vector<DWORD> GetActiveProcessIds() {
   std::vector<DWORD> processIds;
   HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
 
@@ -146,7 +138,7 @@ static std::vector<DWORD> GetActiveProcessIds() {
 }
 
 // Обход активных процессов с callback-функцией
-static void ForEachActiveProcess(std::function<bool(DWORD processId)>& callback) {
+void ForEachActiveProcess(std::function<bool(DWORD processId)>& callback) {
   auto processIds = GetActiveProcessIds();
 
   for (DWORD pid : processIds) {
@@ -156,7 +148,7 @@ static void ForEachActiveProcess(std::function<bool(DWORD processId)>& callback)
   }
 }
 
-static std::function<bool(DWORD)> CreateProcessExistsCallback(ProcessFilter& processFilter, bool& found) {
+std::function<bool(DWORD)> CreateProcessExistsCallback(ProcessFilter& processFilter, bool& found) {
   found = false;
   return [&found, &processFilter](DWORD processId) -> bool {
     ProcessDescriptor d = GetExtendedProcessInfo(processId);
@@ -168,7 +160,7 @@ static std::function<bool(DWORD)> CreateProcessExistsCallback(ProcessFilter& pro
   };
 }
 
-static std::function<bool(DWORD)> CreateTerminateProcessCallback(ProcessFilter& processFilter) {
+std::function<bool(DWORD)> CreateTerminateProcessCallback(ProcessFilter& processFilter) {
   return [&processFilter](DWORD processId) -> bool {
     ProcessDescriptor d = GetExtendedProcessInfo(processId);
     if (processFilter.Matches(d)) {
@@ -182,7 +174,7 @@ static std::function<bool(DWORD)> CreateTerminateProcessCallback(ProcessFilter& 
   };
 }
 
-static std::function<bool(DWORD)> CreateCollectProcessCallback(std::vector<ProcessDescriptor>& vector) {
+std::function<bool(DWORD)> CreateCollectProcessCallback(std::vector<ProcessDescriptor>& vector) {
   return [&vector](DWORD processId) -> bool {
     ProcessDescriptor d = GetExtendedProcessInfo(processId);
     vector.push_back(d);
@@ -190,32 +182,28 @@ static std::function<bool(DWORD)> CreateCollectProcessCallback(std::vector<Proce
   };
 }
 
-bool ProcessExists(ProcessFilter& processFilter) {
+}  // namespace
+
+namespace devkit {
+
+bool WindowsProcessManager::ProcessExists(Processes::ProcessFilter& processFilter) {
   bool found = false;
   auto callback = CreateProcessExistsCallback(processFilter, found);
   ForEachActiveProcess(callback);
   return found;
 }
 
-bool ProcessExists(std::vector<ProcessDescriptor>& processes, ProcessFilter& processFilter) {
-  for (auto& process : processes) {
-    if (processFilter.Matches(process)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-void TerminateProcesses(ProcessFilter& processFilter) {
+void WindowsProcessManager::TerminateProcesses(Processes::ProcessFilter& processFilter) {
   processFilter.Validate();
   auto callback = CreateTerminateProcessCallback(processFilter);
   ForEachActiveProcess(callback);
 }
 
-std::vector<ProcessDescriptor> GetActiveProcesses() {
-  std::vector<ProcessDescriptor> vector;
+std::vector<Processes::ProcessDescriptor> WindowsProcessManager::GetActiveProcesses() {
+  std::vector<Processes::ProcessDescriptor> vector;
   auto callback = CreateCollectProcessCallback(vector);
   ForEachActiveProcess(callback);
   return vector;
 }
-}  // namespace devkit::Processes
+
+}  // namespace devkit

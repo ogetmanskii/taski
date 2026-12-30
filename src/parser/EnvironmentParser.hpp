@@ -9,7 +9,7 @@
 namespace devkit {
 
 class Service;
-class Task;
+struct Task;
 
 }  // namespace devkit
 

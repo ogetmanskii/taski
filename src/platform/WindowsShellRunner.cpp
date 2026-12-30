@@ -13,14 +13,14 @@
 #include <thread>
 #include <unordered_map>
 
-#include "ShellRunner.hpp"
+#include "platform/ShellRunnerCommon.hpp"
+#include "platform/WindowsShellRunner.hpp"
 #include "console/Utf8Guard.hpp"
 #include "util/StringUtils.hpp"
 
 namespace {
 
 using namespace devkit;
-using namespace devkit::ShellRunner;
 
 std::wstring CreateEnvironmentBlock(const std::unordered_map<std::string, std::string>& extraEnv) {
   // Получаем текущее окружение процесса
@@ -227,16 +227,6 @@ void TerminateProcessTree(DWORD processId) {
   }
 }
 
-inline bool FindAndErase(std::string& text, const std::string& searchText) {
-  int result = text.find(searchText);
-  // Удаляем начало строки, оставляем только окончание равное длине searchText +
-  // запас 8 символов
-  if (text.size() > (searchText.size() + 8)) {
-    text.erase(0, text.size() - searchText.size() - 8);
-  }
-  return result != std::string::npos;
-}
-
 // Простой запуск с ожиданием завершения
 RunResult RunCommand(const std::string& command,
                      const std::string& workingDirectory,
@@ -387,7 +377,7 @@ RunResult RunCommand(const std::string& command,
             std::cout.flush();
 
             // Проверяем, содержит ли вывод искомое сообщение
-            if (!messageFound && FindAndErase(accumulatedOutput, detachAfterMessage)) {
+            if (!messageFound && ShellRunnerCommon::FindAndErase(accumulatedOutput, detachAfterMessage)) {
               messageFound = true;
               break;
             }
@@ -426,7 +416,7 @@ RunResult RunCommand(const std::string& command,
           std::cout << chBuffer;
           std::cout.flush();
 
-          if (!messageFound && FindAndErase(accumulatedOutput, detachAfterMessage)) {
+          if (!messageFound && ShellRunnerCommon::FindAndErase(accumulatedOutput, detachAfterMessage)) {
             messageFound = true;
           }
         } else {
@@ -473,9 +463,9 @@ RunResult RunCommand(const std::string& command,
 }
 }  // namespace
 
-namespace devkit::ShellRunner {
+namespace devkit {
 
-RunResult Run(const RunSpec spec) {
+RunResult WindowsShellRunner::Run(const RunSpec& spec) {
   Console::Utf8Guard utf8(spec.utf8);
   if (spec.detachAfterSeconds.has_value()) {
     return RunCommand(
@@ -492,4 +482,4 @@ RunResult Run(const RunSpec spec) {
         spec.command, spec.workingDirectory, spec.environment, spec.createNewProcessGroup, spec.timeoutSeconds);
   }
 }
-}  // namespace devkit::ShellRunner
+}  // namespace devkit

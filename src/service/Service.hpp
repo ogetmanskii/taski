@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "HealthcheckDefinition.hpp"
-#include "ShellRunner.hpp"
+#include "Runtime.hpp"
 #include "console/Console.hpp"
 #include "processes/ProcessDescriptor.hpp"
 #include "processes/Processes.hpp"
@@ -21,8 +21,6 @@ namespace devkit {
 
 using namespace Console;
 using namespace StringUtils;
-using namespace ShellRunner;
-using namespace Processes;
 
 enum ServiceStatus { UP, DOWN, UNKNOWN };
 
@@ -46,7 +44,7 @@ class Service {
   }
 
   // Возвращает true, если сервис healthy, иначе false
-  bool WaitForHealthy() const {
+  bool WaitForHealthy(Runtime& runtime) const {
     if (!definition.healthcheck.has_value()) {
       return true;  // Если healthcheck не задан, считаем сервис здоровым
     }
@@ -54,7 +52,7 @@ class Service {
     std::string workingDirectory = healthcheck.workingDirectory.value_or(definition.workingDirectory);
     std::unordered_map<std::string, std::string> env = healthcheck.environment.value_or(definition.environment);
     std::string command = JoinShellCommands(healthcheck.command);
-    auto startTime = std::chrono::steady_clock::now();
+    long long startMs = runtime.clock.NowMs();
 
     RunSpec spec = RunSpec{.command = command,
                            .workingDirectory = workingDirectory,
@@ -65,29 +63,28 @@ class Service {
                            .detachAfterMessage = std::nullopt,
                            .timeoutSeconds = healthcheck.timeout};
     while (true) {
-      auto currentTime = std::chrono::steady_clock::now();
-      auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(currentTime - startTime).count();
-      if (elapsed >= healthcheck.timeout * 1000) {
+      long long elapsed = runtime.clock.NowMs() - startMs;
+      if (elapsed >= (long long)(healthcheck.timeout * 1000)) {
         return false;
       }
-      RunResult result = ShellRunner::Run(spec);
-      if (ShellRunner::IsValidExitCode(result, healthcheck.exitCodes)) {
+      RunResult result = runtime.shellRunner.Run(spec);
+      if (IsValidExitCode(result, healthcheck.exitCodes)) {
         return true;
       }
-      std::this_thread::sleep_for(std::chrono::milliseconds((int)(healthcheck.interval * 1000)));
+      runtime.clock.SleepMs((int)(healthcheck.interval * 1000));
     }
   }
 
-  void Stop(std::vector<Processes::ProcessDescriptor>& activeProcesses) {
+  void Stop(Runtime& runtime, std::vector<Processes::ProcessDescriptor>& activeProcesses) {
     if (definition.processFilter && !Processes::ProcessExists(activeProcesses, *definition.processFilter)) {
       return;
     }
     if (definition.stopCommand) {
       RunSpec spec = GetStopCommandSpec();
-      RunResult result = ShellRunner::Run(spec);
+      RunResult result = runtime.shellRunner.Run(spec);
       ValidateRunResult("Stop command", result, *definition.stopCommand);
     } else if (definition.processFilter) {
-      Processes::TerminateProcesses(*definition.processFilter);
+      runtime.processManager.TerminateProcesses(*definition.processFilter);
     } else {
       Info(
           "-- Can not stop {} - no stop-command and no process-filter "
@@ -96,22 +93,22 @@ class Service {
       return;
     }
     if (definition.processFilter) {
-      Processes::WaitForNoActiveProcess(*definition.processFilter);
+      Processes::WaitForNoActiveProcess(runtime.processManager, runtime.clock, *definition.processFilter);
     }
   }
 
-  void Start(std::vector<Processes::ProcessDescriptor>& activeProcesses) {
+  void Start(Runtime& runtime, std::vector<Processes::ProcessDescriptor>& activeProcesses) {
     if (definition.processFilter && Processes::ProcessExists(activeProcesses, *definition.processFilter)) {
       // Already UP
       return;
     }
 
     RunSpec spec = GetStartCommandSpec();
-    RunResult result = ShellRunner::Run(spec);
+    RunResult result = runtime.shellRunner.Run(spec);
     ValidateRunResult("Start command", result, definition.startCommand);
 
     if (definition.processFilter) {
-      Processes::WaitForActiveProcess(*definition.processFilter);
+      Processes::WaitForActiveProcess(runtime.processManager, runtime.clock, *definition.processFilter);
       return;
     }
   }
