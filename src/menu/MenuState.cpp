@@ -82,6 +82,14 @@ MenuCommand MenuState::HandleKey(MenuKey key, const std::function<void()>& rebui
       MoveCursor(1);
       return MenuCommand::None;
 
+    case MenuKey::AltUp:
+      MoveCursor(-ALT_JUMP);
+      return MenuCommand::None;
+
+    case MenuKey::AltDown:
+      MoveCursor(ALT_JUMP);
+      return MenuCommand::None;
+
     case MenuKey::PageUp:
       MoveCursorPage(-1, Rows());
       return MenuCommand::None;

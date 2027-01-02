@@ -66,6 +66,45 @@ TEST_CASE("MenuState Up/Down on empty list keep cursor", "[unit][menu]") {
   REQUIRE(state.cursor == 0);
 }
 
+TEST_CASE("MenuState Alt+Up/Alt+Down jump by 5 items with wrap", "[unit][menu]") {
+  REQUIRE(Menu::ALT_JUMP == 5);
+  auto items = MakeItems(12);
+  MenuState state(items);
+
+  state.HandleKey(MenuKey::AltDown, kNoop);
+  REQUIRE(state.cursor == 5);
+  state.HandleKey(MenuKey::AltDown, kNoop);
+  REQUIRE(state.cursor == 10);
+  state.HandleKey(MenuKey::AltDown, kNoop);  // 15 wraps to 3
+  REQUIRE(state.cursor == 3);
+  state.HandleKey(MenuKey::AltUp, kNoop);  // -2 wraps to 10
+  REQUIRE(state.cursor == 10);
+  state.HandleKey(MenuKey::AltUp, kNoop);
+  REQUIRE(state.cursor == 5);
+  state.HandleKey(MenuKey::AltUp, kNoop);
+  REQUIRE(state.cursor == 0);
+}
+
+TEST_CASE("MenuState Alt jumps wrap around short lists", "[unit][menu]") {
+  auto items = MakeItems(3);
+  MenuState state(items);
+
+  state.HandleKey(MenuKey::AltDown, kNoop);  // 5 mod 3
+  REQUIRE(state.cursor == 2);
+  state.HandleKey(MenuKey::AltUp, kNoop);  // 2 - 5 = -3 lands on 0
+  REQUIRE(state.cursor == 0);
+  state.HandleKey(MenuKey::AltUp, kNoop);  // -5 mod 3 = 1
+  REQUIRE(state.cursor == 1);
+}
+
+TEST_CASE("MenuState Alt jumps on empty list keep cursor", "[unit][menu]") {
+  std::vector<MenuItem> empty;
+  MenuState state(empty);
+  state.HandleKey(MenuKey::AltUp, kNoop);
+  state.HandleKey(MenuKey::AltDown, kNoop);
+  REQUIRE(state.cursor == 0);
+}
+
 TEST_CASE("MenuState Home/End", "[unit][menu]") {
   auto items = MakeItems(10);
   MenuState state(items);

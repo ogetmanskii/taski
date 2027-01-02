@@ -19,6 +19,9 @@ namespace devkit::Menu {
 // списка, чтобы скользящее окно не выталкивало их за экран.
 constexpr int RESERVED_ROWS = 3;
 
+// ALT_JUMP — число пунктов, на которое прыгает курсор по Alt+стрелкам.
+constexpr int ALT_JUMP = 5;
+
 // menuEOL завершает строки меню. В raw-режиме вывод не переводит LF в CRLF,
 // поэтому без \r каждая следующая строка начинается с той же колонки.
 inline constexpr std::string_view MENU_EOL = "\r\n";
@@ -38,6 +41,8 @@ enum class MenuKey {
   None,
   Up,
   Down,
+  AltUp,    // Up с зажатым Alt — прыжок на ALT_JUMP пунктов вверх
+  AltDown,  // Down с зажатым Alt — прыжок на ALT_JUMP пунктов вниз
   Left,
   Right,
   Enter,
@@ -122,18 +127,18 @@ struct MenuState {
     }
   }
 
+  // MoveCursor с заворотом по кругу. d может превышать размер списка
+  // (прыжок Alt+стрелок), поэтому позиция берётся по модулю total.
   void MoveCursor(int d) {
     int total = static_cast<int>(items.size());
     if (total == 0) {
       return;
     }
-    cursor += d;
-    if (cursor < 0) {
-      cursor = total - 1;
+    int next = (cursor + d) % total;
+    if (next < 0) {
+      next += total;
     }
-    if (cursor > total - 1) {
-      cursor = 0;
-    }
+    cursor = next;
   }
 
   // GoToEdge перемещает курсор к началу (pos = 0) или к концу (pos = total-1)

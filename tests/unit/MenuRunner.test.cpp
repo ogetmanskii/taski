@@ -105,6 +105,68 @@ TEST_CASE("MenuRunner exits when input stream closes", "[unit][menu]") {
   REQUIRE(f.executed.empty());
 }
 
+namespace {
+
+// Long-list variant of MenuFixture: N items, each recording its own name.
+struct LongMenuFixture {
+  testing::TestRuntime rt;
+  testing::FakeMenuInput menuInput;
+  ApplicationContext ctx{std::filesystem::path("C:/app"),
+                         std::unordered_map<std::string, std::string>{},
+                         std::vector<std::unique_ptr<Service>>{},
+                         std::vector<std::unique_ptr<Task>>{}};
+
+  std::vector<std::string> executed;
+
+  void BuildItems(std::vector<Menu::MenuItem>& items) {
+    items.clear();
+    for (int i = 0; i < 12; ++i) {
+      std::string name = "item-" + std::to_string(i);
+      items.push_back(
+          Menu::MenuItem(name, "", [this, name](ApplicationContext&, Pipeline&) { executed.push_back(name); }));
+    }
+  }
+
+  bool Show(std::initializer_list<Menu::MenuKey> keys) {
+    for (Menu::MenuKey key : keys) {
+      menuInput.keys.push_back(key);
+    }
+    int cursor = 0;
+    bool result = false;
+    {
+      testing::CapturedStdout capture;
+      Menu::MenuRunner menuRunner(menuInput, ctx, rt.runtime);
+      result = menuRunner.Show([this](std::vector<Menu::MenuItem>& items) { BuildItems(items); }, cursor);
+    }
+    cursorAtExit = cursor;
+    return result;
+  }
+
+  int cursorAtExit = -1;
+};
+
+}  // namespace
+
+TEST_CASE("MenuRunner AltDown jumps cursor by five items", "[unit][menu]") {
+  LongMenuFixture f;
+
+  bool result = f.Show({Menu::MenuKey::AltDown, Menu::MenuKey::AltDown, Menu::MenuKey::Enter});
+
+  REQUIRE(result == true);
+  REQUIRE(f.cursorAtExit == 10);
+  REQUIRE(f.executed == std::vector<std::string>{"item-10"});
+}
+
+TEST_CASE("MenuRunner AltUp wraps from the top", "[unit][menu]") {
+  LongMenuFixture f;
+
+  bool result = f.Show({Menu::MenuKey::AltUp, Menu::MenuKey::Enter});
+
+  REQUIRE(result == true);
+  REQUIRE(f.cursorAtExit == 7);  // 0 - 5 wraps to 12 - 5
+  REQUIRE(f.executed == std::vector<std::string>{"item-7"});
+}
+
 TEST_CASE("MenuRunner throws when terminal is not interactive", "[unit][menu]") {
   MenuFixture f;
   f.menuInput.interactive = false;
