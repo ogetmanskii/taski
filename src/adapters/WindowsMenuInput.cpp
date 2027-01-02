@@ -3,13 +3,13 @@
 #include <conio.h>
 
 #include <memory>
-#include <stdexcept>
 
-#include "platform/MenuInput.hpp"
+#include "adapters/WindowsMenuInput.hpp"
+#include "adapters/WindowsRawMode.hpp"
 
-namespace devkit::MenuInput {
+namespace devkit {
 
-bool IsInteractiveTerminal() {
+bool WindowsMenuInput::IsInteractiveTerminal() {
   HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
   if (input == INVALID_HANDLE_VALUE) {
     return false;
@@ -18,35 +18,12 @@ bool IsInteractiveTerminal() {
   return GetConsoleMode(input, &mode) != 0;
 }
 
-struct RawMode::Impl {
-  HANDLE handle = nullptr;
-  DWORD savedMode = 0;
-  bool active = true;
-};
-
-RawMode::RawMode() : impl(std::make_unique<Impl>()) {
-  impl->handle = GetStdHandle(STD_INPUT_HANDLE);
-  if (!GetConsoleMode(impl->handle, &impl->savedMode)) {
-    throw std::runtime_error("Menu requires an interactive terminal");
-  }
-  DWORD mode = (impl->savedMode | ENABLE_WINDOW_INPUT) & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_MOUSE_INPUT |
-                                                           ENABLE_INSERT_MODE | ENABLE_QUICK_EDIT_MODE);
-  SetConsoleMode(impl->handle, mode);
-}
-
-RawMode::~RawMode() = default;
-
-void RawMode::Restore() {
-  if (impl && impl->active) {
-    SetConsoleMode(impl->handle, impl->savedMode);
-    impl->active = false;
-  }
-}
+std::unique_ptr<IRawMode> WindowsMenuInput::CreateRawMode() { return std::make_unique<WindowsRawMode>(); }
 
 // ReadKey читает одно нажатие. Стрелки приходят как KEY_EVENT с виртуальными
 // кодами, изменение размера окна — как WINDOW_BUFFER_SIZE_EVENT (для него
 // нужен ENABLE_WINDOW_INPUT в raw-режиме).
-Menu::MenuKey ReadKey() {
+Menu::MenuKey WindowsMenuInput::ReadKey() {
   HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
   INPUT_RECORD record;
   DWORD read = 0;
@@ -101,6 +78,6 @@ Menu::MenuKey ReadKey() {
   return Menu::MenuKey::Exit;
 }
 
-int ReadChar() { return _getch(); }
+int WindowsMenuInput::ReadChar() { return _getch(); }
 
-}  // namespace devkit::MenuInput
+}  // namespace devkit

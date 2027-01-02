@@ -2,24 +2,21 @@
 
 #include <string>
 
-#include "ApplicationContext.hpp"
-#include "Pipeline.hpp"
-#include "action/Action.hpp"
-#include "service/Service.hpp"
+#include "ports/IAction.hpp"
 
 namespace devkit {
 
-class StartServiceAction : public Action {
+class Service;
+
+class StartServiceAction : public IAction {
  public:
-  StartServiceAction(Service& service) : service(service) {}
+  explicit StartServiceAction(Service& service);
 
-  void Run(ApplicationContext& appCtx, Pipeline& pipeline) override {
-    service.Start(pipeline.GetRuntime(), pipeline.RefreshActiveProcesses());
-  }
+  void Run(ApplicationContext& appCtx, Pipeline& pipeline) override;
 
-  std::string Description() override { return "Start " + service.definition.name; }
+  std::string Description() override;
 
-  bool Counting() { return true; }
+  bool Counting() override;
 
  private:
   Service& service;

@@ -8,12 +8,14 @@
 #include <utility>
 #include <vector>
 
+#include "adapters/YamlEnvironmentParser.hpp"
 #include "console/Console.hpp"
 #include "processes/ProcessFilter.hpp"
 #include "service/HealthcheckDefinition.hpp"
 #include "service/Service.hpp"
 #include "service/ServiceDefinition.hpp"
 #include "task/Task.hpp"
+#include "task/TaskDefinition.hpp"
 #include "util/FileUtils.hpp"
 #include "util/TemplateUtils.hpp"
 #include "util/YamlUtils.hpp"
@@ -164,7 +166,11 @@ ServiceDefinition ParseService(const std::string& tagName, const YAML::Node& ser
   return serviceDef;
 }
 
-void ParseServices(const YAML::Node& servicesNode, std::vector<std::unique_ptr<devkit::Service>>& outServices) {
+void ParseServices(const YAML::Node& servicesNode,
+                   std::vector<std::unique_ptr<devkit::Service>>& outServices,
+                   IShellRunner& shellRunner,
+                   IProcessManager& processManager,
+                   IClock& clock) {
   for (auto it = servicesNode.begin(); it != servicesNode.end(); it++) {
     const std::string& serviceTag = it->first.as<std::string>();
     const YAML::Node& serviceNode = it->second;
@@ -173,14 +179,14 @@ void ParseServices(const YAML::Node& servicesNode, std::vector<std::unique_ptr<d
     }
     try {
       auto definition = ParseService(serviceTag, serviceNode);
-      outServices.push_back(std::make_unique<Service>(std::move(definition)));
+      outServices.push_back(std::make_unique<Service>(std::move(definition), shellRunner, processManager, clock));
     } catch (const std::exception& e) {
-      Info("Could not parse service: {}", e.what());
+      Console::Info("Could not parse service: {}", e.what());
     }
   }
 }
 
-std::unique_ptr<Task> ParseTask(const std::string& tag, const YAML::Node& node) {
+std::unique_ptr<Task> ParseTask(const std::string& tag, const YAML::Node& node, IShellRunner& shellRunner) {
   std::string name = GetOptionalScalar<std::string>(node["name"]).value_or(tag);
   auto& commandNode = node["cmd"];
   if (!commandNode) {
@@ -188,22 +194,23 @@ std::unique_ptr<Task> ParseTask(const std::string& tag, const YAML::Node& node) 
   }
   std::vector<std::string> commands = GetShellCommandSequence(commandNode);
 
-  return std::make_unique<Task>(Task{.name = std::move(name),
-                                     .group = GetOptionalScalar<std::string>(node["group"]),
-                                     .description = GetOptionalScalar<std::string>(node["description"]),
-                                     .hidden = GetOrDefault<bool>(node["hidden"], false),
-                                     .utf8 = GetOrDefault<bool>(node["utf8"], false),
-                                     .dependsOn = GetList<std::string>(node["depends-on"]),
-                                     .before = GetList<std::string>(node["before"]),
-                                     .after = GetList<std::string>(node["after"]),
-                                     .commands = std::move(commands),
-                                     .workingDirectory = OrWorkingDirectory(node["work-dir"]),
-                                     .env = GetMap(node["env"]),
-                                     .timeout = GetOptionalScalar<float>(node["timeout"]).value_or(-1),
-                                     .exitCodes = GetList<int>(node["exit-codes"])});
+  TaskDefinition definition{.name = std::move(name),
+                            .group = GetOptionalScalar<std::string>(node["group"]),
+                            .description = GetOptionalScalar<std::string>(node["description"]),
+                            .hidden = GetOrDefault<bool>(node["hidden"], false),
+                            .utf8 = GetOrDefault<bool>(node["utf8"], false),
+                            .dependsOn = GetList<std::string>(node["depends-on"]),
+                            .before = GetList<std::string>(node["before"]),
+                            .after = GetList<std::string>(node["after"]),
+                            .commands = std::move(commands),
+                            .workingDirectory = OrWorkingDirectory(node["work-dir"]),
+                            .env = GetMap(node["env"]),
+                            .timeout = GetOptionalScalar<float>(node["timeout"]).value_or(-1),
+                            .exitCodes = GetList<int>(node["exit-codes"])};
+  return std::make_unique<Task>(std::move(definition), shellRunner);
 }
 
-void ParseTasks(const YAML::Node& tasksNode, std::vector<std::unique_ptr<Task>>& outTasks) {
+void ParseTasks(const YAML::Node& tasksNode, std::vector<std::unique_ptr<Task>>& outTasks, IShellRunner& shellRunner) {
   for (auto it = tasksNode.begin(); it != tasksNode.end(); it++) {
     const std::string& taskTag = it->first.as<std::string>();
     const YAML::Node& taskNode = it->second;
@@ -211,35 +218,40 @@ void ParseTasks(const YAML::Node& tasksNode, std::vector<std::unique_ptr<Task>>&
       continue;
     }
     try {
-      outTasks.push_back(ParseTask(taskTag, taskNode));
+      outTasks.push_back(ParseTask(taskTag, taskNode, shellRunner));
     } catch (const std::exception& e) {
-      Info("Could not parse task: {}", e.what());
+      Console::Info("Could not parse task: {}", e.what());
     }
   }
 }
 }  // namespace
 
-namespace devkit::Parser {
+namespace devkit {
 
-void ParseEnvironmentYmlFile(const std::filesystem::path& filePath,
-                             const std::unordered_map<std::string, std::string>& env,
-                             std::vector<std::unique_ptr<Service>>& outServices,
-                             std::vector<std::unique_ptr<Task>>& outTasks) {
+YamlEnvironmentParser::YamlEnvironmentParser(IShellRunner& shellRunner, IProcessManager& processManager, IClock& clock)
+    : shellRunner(shellRunner), processManager(processManager), clock(clock) {}
+
+ParsedEnvironment YamlEnvironmentParser::Parse(const std::filesystem::path& filePath,
+                                               const std::unordered_map<std::string, std::string>& env) {
+  ParsedEnvironment parsed;
+
   std::string yaml = RenderTemplate(FileUtils::ReadFileUtf8(filePath), env);
 
   YAML::Node rootNode = YAML::Load(yaml);
   if (!rootNode || !rootNode.IsMap()) {
-    return;
+    return parsed;
   }
 
   YAML::Node servicesNode = rootNode["services"];
   if (!servicesNode || servicesNode.IsMap()) {
-    ParseServices(servicesNode, outServices);
+    ParseServices(servicesNode, parsed.services, shellRunner, processManager, clock);
   }
 
   YAML::Node tasksNode = rootNode["tasks"];
   if (!tasksNode || tasksNode.IsMap()) {
-    ParseTasks(tasksNode, outTasks);
+    ParseTasks(tasksNode, parsed.tasks, shellRunner);
   }
+
+  return parsed;
 }
-}  // namespace devkit::Parser
+}  // namespace devkit

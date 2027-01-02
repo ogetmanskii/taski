@@ -8,9 +8,10 @@ class ApplicationContext;
 
 class Pipeline;
 
-class Action {
+// Порт шага pipeline. Реализации — классы действий (src/action/).
+class IAction {
  public:
-  virtual ~Action() = default;
+  virtual ~IAction() = default;
   virtual void Run(ApplicationContext& appCtx, Pipeline& pipeline) = 0;
   virtual std::string Description() = 0;
   virtual bool Counting() = 0;

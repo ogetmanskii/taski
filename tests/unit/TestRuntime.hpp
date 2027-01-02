@@ -14,6 +14,7 @@
 #include "processes/ProcessFilter.hpp"
 #include "service/Service.hpp"
 #include "task/Task.hpp"
+#include "task/TaskDefinition.hpp"
 
 namespace devkit::testing {
 
@@ -35,25 +36,24 @@ inline ServiceDefinition MakeService(const std::string& name, const std::vector<
   return def;
 }
 
-inline std::unique_ptr<Service> MakeServicePtr(const std::string& name,
+inline std::unique_ptr<Service> MakeServicePtr(TestRuntime& rt,
+                                               const std::string& name,
                                                const std::vector<std::string>& dependsOn = {}) {
-  return std::make_unique<Service>(MakeService(name, dependsOn));
+  return std::make_unique<Service>(MakeService(name, dependsOn), rt.shell, rt.processManager, rt.clock);
 }
 
-inline std::unique_ptr<Task> MakeTaskPtr(const std::string& name, const std::vector<std::string>& commands = {"cmd "}) {
-  return std::make_unique<Task>(Task{.name = name,
-                                     .group = std::nullopt,
-                                     .description = std::nullopt,
-                                     .hidden = false,
-                                     .utf8 = false,
-                                     .dependsOn = {},
-                                     .before = {},
-                                     .after = {},
-                                     .commands = commands,
-                                     .workingDirectory = std::nullopt,
-                                     .env = std::nullopt,
-                                     .timeout = -1.0f,
-                                     .exitCodes = {}});
+inline TaskDefinition MakeTaskDefinition(const std::string& name, const std::vector<std::string>& commands = {"cmd "}) {
+  TaskDefinition def;
+  def.name = name;
+  def.commands = commands;
+  def.timeout = -1.0f;
+  return def;
+}
+
+inline std::unique_ptr<Task> MakeTaskPtr(TestRuntime& rt,
+                                         const std::string& name,
+                                         const std::vector<std::string>& commands = {"cmd "}) {
+  return std::make_unique<Task>(MakeTaskDefinition(name, commands), rt.shell);
 }
 
 inline std::unique_ptr<Service> WithStopCommand(std::unique_ptr<Service> service, const std::string& command) {

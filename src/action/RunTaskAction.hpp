@@ -2,23 +2,24 @@
 
 #include <string>
 
-#include "ApplicationContext.hpp"
-#include "Pipeline.hpp"
-#include "action/Action.hpp"
-#include "task/Task.hpp"
+#include "ports/IAction.hpp"
 
 namespace devkit {
-class RunTaskAction : public Action {
+
+class Task;
+
+class RunTaskAction : public IAction {
  public:
-  RunTaskAction(Task& task) : task(task) {}
+  explicit RunTaskAction(Task& task);
 
-  void Run(ApplicationContext& appCtx, Pipeline& pipeline) override { task.Run(pipeline.GetRuntime()); }
+  void Run(ApplicationContext& appCtx, Pipeline& pipeline) override;
 
-  std::string Description() override { return task.name; }
+  std::string Description() override;
 
-  bool Counting() { return true; }
+  bool Counting() override;
 
  private:
   Task& task;
 };
+
 }  // namespace devkit

@@ -1,80 +1,22 @@
 #pragma once
 
-#include <filesystem>
-#include <optional>
-#include <stdexcept>
-#include <string>
-#include <unordered_map>
-#include <vector>
-
-#include "Runtime.hpp"
-#include "util/StringUtils.hpp"
+#include "ports/IShellRunner.hpp"
+#include "task/TaskDefinition.hpp"
 
 namespace devkit {
 
-struct Task {
-  // name
-  const std::string name;
+class Task {
+ public:
+  Task() = delete;
 
-  // group
-  const std::optional<std::string> group;
+  Task(TaskDefinition definition, IShellRunner& shellRunner);
 
-  // description
-  const std::optional<std::string> description;
+  void Run();
 
-  // hidden
-  const bool hidden;
+  const TaskDefinition definition;
 
-  // utf8
-  const bool utf8;
-
-  // depends-on
-  const std::vector<std::string> dependsOn;
-
-  // before
-  const std::vector<std::string> before;
-
-  // after
-  const std::vector<std::string> after;
-
-  // cmd
-  const std::vector<std::string> commands;
-
-  // work-dir
-  const std::optional<std::filesystem::path> workingDirectory;
-
-  // env
-  const std::optional<std::unordered_map<std::string, std::string>> env;
-
-  // timeout
-  const float timeout;
-
-  // exit-codes
-  const std::vector<int> exitCodes;
-
-  void Run(Runtime& runtime) const {
-    std::string cwd = workingDirectory.value_or(std::filesystem::current_path()).string();
-
-    RunSpec spec = {.command = StringUtils::JoinShellCommands(commands),
-                    .workingDirectory = cwd,
-                    .environment = env.value_or(std::unordered_map<std::string, std::string>()),
-                    .utf8 = utf8,
-                    .createNewProcessGroup = false,
-                    .detachAfterSeconds = std::nullopt,
-                    .detachAfterMessage = std::nullopt,
-                    .timeoutSeconds = timeout};
-
-    RunResult result = runtime.shellRunner.Run(spec);
-    if (result.timedOut) {
-      throw std::runtime_error("Task " + name + " timed out");
-    }
-    if (!IsValidExitCode(result, exitCodes)) {
-      throw std::runtime_error("Task " + name + " exited with code: " + std::to_string(*result.exitCode));
-    }
-    if (result.errorCode) {
-      throw std::runtime_error("Task " + name + " failed: error " + std::to_string(*result.errorCode));
-    }
-  }
+ private:
+  IShellRunner& shellRunner;
 };
 
 }  // namespace devkit

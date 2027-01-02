@@ -30,11 +30,25 @@ enable_testing()
 include(Catch)
 
 add_library(devkit_core STATIC
-    "src/parser/EnvironmentParser.cpp"
-    "src/parser/DotEnvParser.cpp"
+    "src/adapters/DotEnvParser.cpp"
+    "src/adapters/SystemClock.cpp"
+    "src/adapters/YamlEnvironmentParser.cpp"
     "src/args/args.cpp"
     "src/console/Color.cpp"
     "src/menu/MenuState.cpp"
+    "src/menu/MenuRunner.cpp"
+    "src/menu/MenuLoop.cpp"
+    "src/command/CommandExecutor.cpp"
+    "src/plan/Planner.cpp"
+    "src/processes/ProcessWaiter.cpp"
+    "src/action/StartServiceAction.cpp"
+    "src/action/StopServiceAction.cpp"
+    "src/action/CheckServiceAction.cpp"
+    "src/action/RunTaskAction.cpp"
+    "src/service/Service.cpp"
+    "src/task/Task.cpp"
+    "src/Pipeline.cpp"
+    "src/ApplicationContext.cpp"
 )
 target_include_directories(devkit_core PUBLIC
     "${CMAKE_SOURCE_DIR}/src"
@@ -48,12 +62,13 @@ target_link_libraries(devkit_core PUBLIC
 
 if(WIN32)
     add_library(devkit_platform_windows STATIC
-        "src/platform/WindowsProcesses.cpp"
         "src/platform/WindowsConsole.cpp"
-        "src/platform/WindowsShellRunner.cpp"
         "src/platform/WinStringUtils.cpp"
-        "src/platform/WinMenuInput.cpp"
-        "src/menu/menu.cpp"
+        "src/adapters/WindowsShellRunner.cpp"
+        "src/adapters/WindowsProcessManager.cpp"
+        "src/adapters/WindowsMenuInput.cpp"
+        "src/adapters/WindowsRawMode.cpp"
+        "src/adapters/PlatformFactory.cpp"
     )
     target_link_libraries(devkit_platform_windows PUBLIC devkit_core)
 endif()

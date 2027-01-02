@@ -10,29 +10,47 @@ using namespace devkit;
 
 namespace {
 
-Task MakeFullTask() {
-  return Task{.name = "t",
-              .group = std::nullopt,
-              .description = std::nullopt,
-              .hidden = false,
-              .utf8 = true,
-              .dependsOn = {},
-              .before = {},
-              .after = {},
-              .commands = {"a", "b"},
-              .workingDirectory = std::filesystem::path("C:/w"),
-              .env = std::unordered_map<std::string, std::string>{{"K", "V"}},
-              .timeout = 7.5f,
-              .exitCodes = {0, 1}};
+Task MakeFullTask(testing::TestRuntime& rt) {
+  TaskDefinition def{.name = "t",
+                     .group = std::nullopt,
+                     .description = std::nullopt,
+                     .hidden = false,
+                     .utf8 = true,
+                     .dependsOn = {},
+                     .before = {},
+                     .after = {},
+                     .commands = {"a", "b"},
+                     .workingDirectory = std::filesystem::path("C:/w"),
+                     .env = std::unordered_map<std::string, std::string>{{"K", "V"}},
+                     .timeout = 7.5f,
+                     .exitCodes = {0, 1}};
+  return Task(std::move(def), rt.shell);
+}
+
+Task MakeBareTask(testing::TestRuntime& rt) {
+  TaskDefinition def{.name = "bare",
+                     .group = std::nullopt,
+                     .description = std::nullopt,
+                     .hidden = false,
+                     .utf8 = false,
+                     .dependsOn = {},
+                     .before = {},
+                     .after = {},
+                     .commands = {"only"},
+                     .workingDirectory = std::nullopt,
+                     .env = std::nullopt,
+                     .timeout = -1.0f,
+                     .exitCodes = {}};
+  return Task(std::move(def), rt.shell);
 }
 
 }  // namespace
 
 TEST_CASE("Task::Run maps task fields to RunSpec", "[unit][task]") {
   testing::TestRuntime rt;
-  Task task = MakeFullTask();
+  Task task = MakeFullTask(rt);
 
-  task.Run(rt.runtime);
+  task.Run();
 
   REQUIRE(rt.shell.calls.size() == 1);
   const RunSpec& spec = rt.shell.calls[0];
@@ -48,24 +66,9 @@ TEST_CASE("Task::Run maps task fields to RunSpec", "[unit][task]") {
 
 TEST_CASE("Task::Run defaults cwd to current path and env to empty", "[unit][task]") {
   testing::TestRuntime rt;
-  Task task = MakeFullTask();
+  Task bare = MakeBareTask(rt);
 
-  // Rebuild without work-dir/env via the same aggregate shape.
-  Task bare{.name = "bare",
-            .group = std::nullopt,
-            .description = std::nullopt,
-            .hidden = false,
-            .utf8 = false,
-            .dependsOn = {},
-            .before = {},
-            .after = {},
-            .commands = {"only"},
-            .workingDirectory = std::nullopt,
-            .env = std::nullopt,
-            .timeout = -1.0f,
-            .exitCodes = {}};
-
-  bare.Run(rt.runtime);
+  bare.Run();
 
   const RunSpec& spec = rt.shell.calls[0];
   REQUIRE(spec.command == "only");
@@ -78,54 +81,42 @@ TEST_CASE("Task::Run defaults cwd to current path and env to empty", "[unit][tas
 TEST_CASE("Task::Run accepts listed exit code", "[unit][task]") {
   testing::TestRuntime rt;
   rt.shell.defaultResult = RunResult{.exitCode = 1, .timedOut = false, .errorCode = std::nullopt};
-  Task task = MakeFullTask();
+  Task task = MakeFullTask(rt);
 
-  REQUIRE_NOTHROW(task.Run(rt.runtime));
+  REQUIRE_NOTHROW(task.Run());
 }
 
 TEST_CASE("Task::Run throws on timeout", "[unit][task]") {
   testing::TestRuntime rt;
   rt.shell.defaultResult = RunResult{.exitCode = std::nullopt, .timedOut = true, .errorCode = std::nullopt};
-  Task task = MakeFullTask();
+  Task task = MakeFullTask(rt);
 
-  REQUIRE_THROWS_WITH(task.Run(rt.runtime), "Task t timed out");
+  REQUIRE_THROWS_WITH(task.Run(), "Task t timed out");
 }
 
 TEST_CASE("Task::Run throws on unexpected exit code", "[unit][task]") {
   testing::TestRuntime rt;
   rt.shell.defaultResult = RunResult{.exitCode = 7, .timedOut = false, .errorCode = std::nullopt};
-  Task task = MakeFullTask();
+  Task task = MakeFullTask(rt);
 
-  REQUIRE_THROWS_WITH(task.Run(rt.runtime), "Task t exited with code: 7");
+  REQUIRE_THROWS_WITH(task.Run(), "Task t exited with code: 7");
 }
 
 TEST_CASE("Task::Run throws on internal error code", "[unit][task]") {
   testing::TestRuntime rt;
   rt.shell.defaultResult = RunResult{.exitCode = 0, .timedOut = false, .errorCode = 5u};
-  Task task = MakeFullTask();
+  Task task = MakeFullTask(rt);
 
-  REQUIRE_THROWS_WITH(task.Run(rt.runtime), "Task t failed: error 5");
+  REQUIRE_THROWS_WITH(task.Run(), "Task t failed: error 5");
 }
 
 TEST_CASE("Task::Run with no exit-codes requires exit 0", "[unit][task]") {
   testing::TestRuntime rt;
   rt.shell.defaultResult = RunResult{.exitCode = 2, .timedOut = false, .errorCode = std::nullopt};
-  Task bare{.name = "bare",
-            .group = std::nullopt,
-            .description = std::nullopt,
-            .hidden = false,
-            .utf8 = false,
-            .dependsOn = {},
-            .before = {},
-            .after = {},
-            .commands = {"only"},
-            .workingDirectory = std::nullopt,
-            .env = std::nullopt,
-            .timeout = -1.0f,
-            .exitCodes = {}};
+  Task bare = MakeBareTask(rt);
 
-  REQUIRE_THROWS(bare.Run(rt.runtime));
+  REQUIRE_THROWS(bare.Run());
 
   rt.shell.defaultResult = RunResult{.exitCode = 0, .timedOut = false, .errorCode = std::nullopt};
-  REQUIRE_NOTHROW(bare.Run(rt.runtime));
+  REQUIRE_NOTHROW(bare.Run());
 }

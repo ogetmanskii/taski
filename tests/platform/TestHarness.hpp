@@ -8,8 +8,8 @@
 #include <thread>
 
 #include "TestUtils.hpp"
-#include "platform/WindowsProcesses.hpp"
-#include "platform/WindowsShellRunner.hpp"
+#include "adapters/WindowsProcessManager.hpp"
+#include "adapters/WindowsShellRunner.hpp"
 #include "processes/ProcessFilter.hpp"
 
 namespace devkit::platformtest {

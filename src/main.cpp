@@ -11,17 +11,17 @@
 #include <map>
 
 #include "ApplicationContext.hpp"
-#include "Pipeline.hpp"
-#include "Plan.hpp"
 #include "Runtime.hpp"
+#include "adapters/DotEnvParser.hpp"
+#include "adapters/PlatformFactory.hpp"
+#include "adapters/YamlEnvironmentParser.hpp"
 #include "args/args.hpp"
+#include "command/CommandExecutor.hpp"
 #include "console/Color.hpp"
 #include "console/Console.hpp"
 #include "menu/MenuLoop.hpp"
-#include "parser/DotEnvParser.hpp"
-#include "parser/EnvironmentParser.hpp"
-#include "platform/WindowsProcesses.hpp"
-#include "platform/WindowsShellRunner.hpp"
+#include "ports/IDotEnvParser.hpp"
+#include "ports/IEnvironmentParser.hpp"
 #include "service/Service.hpp"
 #include "task/Task.hpp"
 #include "version.h"
@@ -39,193 +39,6 @@ void PutEnv(const std::pair<std::string, std::string>& envPair) {
   }
 }
 
-void StartAllServices(ApplicationContext& ctx, Runtime& runtime) {
-  Pipeline pipeline(ctx, runtime);
-  Plan::PlanStartAllServices(ctx, pipeline);
-  pipeline.Execute();
-}
-
-void StopAllServices(ApplicationContext& ctx, Runtime& runtime) {
-  Pipeline pipeline(ctx, runtime);
-  Plan::PlanStopAllServices(ctx, pipeline);
-  pipeline.Execute();
-}
-
-void PrintServices(ApplicationContext& ctx) {
-  if (ctx.GetServices().empty()) {
-    return;
-  }
-  Info("SERVICES:");
-  std::map<std::optional<std::string>, std::vector<Service*>> serviceGroups;
-
-  for (auto& service : ctx.GetServices()) {
-    serviceGroups[service->definition.group].push_back(service.get());
-  }
-
-  for (auto& pair : serviceGroups) {
-    auto& services = pair.second;
-    if (pair.first) {
-      // has group
-      Info("  {}:", pair.first.value());
-      for (auto& service : services) {
-        auto& descriptionOpt = service->definition.description;
-        if (descriptionOpt) {
-          Info("    {} - {}", service->definition.name, Color::Yellow(descriptionOpt.value()));
-        } else {
-          Info("    {}", service->definition.name);
-        }
-      }
-    } else {
-      // has no group
-      for (auto& service : services) {
-        auto& descriptionOpt = service->definition.description;
-        if (descriptionOpt) {
-          Info("  {} - {}", service->definition.name, Color::Yellow(descriptionOpt.value()));
-        } else {
-          Info("  {}", service->definition.name);
-        }
-      }
-    }
-  }
-}
-
-void PrintTasks(ApplicationContext& ctx) {
-  if (ctx.GetTasks().empty()) {
-    return;
-  }
-  Info("TASKS:");
-  std::map<std::optional<std::string>, std::vector<Task*>> taskGroups;
-
-  for (auto& task : ctx.GetTasks()) {
-    if (task->hidden) {
-      continue;
-    }
-    taskGroups[task->group].push_back(task.get());
-  }
-
-  for (auto& pair : taskGroups) {
-    auto& tasks = pair.second;
-    if (pair.first) {
-      // has group
-      Info("  {}:", pair.first.value());
-      for (auto& task : tasks) {
-        auto& descriptionOpt = task->description;
-        if (descriptionOpt) {
-          Info("    {} - {}", task->name, Color::Yellow(descriptionOpt.value()));
-        } else {
-          Info("    {}", task->name);
-        }
-      }
-    } else {
-      // has no group
-      for (auto& task : tasks) {
-        auto& descriptionOpt = task->description;
-        if (descriptionOpt) {
-          Info("  {} - {}", task->name, Color::Yellow(descriptionOpt.value()));
-        } else {
-          Info("  {}", task->name);
-        }
-      }
-    }
-  }
-}
-
-void PrintServiceStatuses(ApplicationContext& ctx, Runtime& runtime) {
-  if (ctx.GetServices().empty()) {
-    Info("There is no defined services");
-    return;
-  }
-  std::map<std::optional<std::string>, std::vector<Service*>> serviceGroups;
-
-  for (auto& service : ctx.GetServices()) {
-    serviceGroups[service->definition.group].push_back(service.get());
-  }
-
-  auto activeProcesses = runtime.processManager.GetActiveProcesses();
-  for (auto& pair : serviceGroups) {
-    auto& services = pair.second;
-    if (pair.first) {
-      // has group
-      Info("{}:", pair.first.value());
-      for (auto& service : services) {
-        auto status = service->Status(activeProcesses);
-        const std::string& serviceName = service->definition.name;
-        if (status == ServiceStatus::UP) {
-          Console::Info("  {} {}", serviceName, Color::Green("on"));
-        } else if (status == ServiceStatus::DOWN) {
-          Console::Info("  {} {}", serviceName, Color::Gray("off"));
-        } else {
-          Console::Info("  {} {}", serviceName, "??");
-        }
-      }
-    } else {
-      // has no group
-      for (auto& service : services) {
-        auto status = service->Status(activeProcesses);
-        const std::string& serviceName = service->definition.name;
-        if (status == ServiceStatus::UP) {
-          Console::Info("{} {}", serviceName, Color::Green("on"));
-        } else if (status == ServiceStatus::DOWN) {
-          Console::Info("{} {}", serviceName, Color::Gray("off"));
-        } else {
-          Console::Info("{} {}", serviceName, "??");
-        }
-      }
-    }
-  }
-}
-
-void ExecuteCommands(ApplicationContext& ctx, const Args& args, Runtime& runtime) {
-  if (args.menu) {
-    Menu::RunLoop(ctx, runtime);
-  } else if (args.listCommand) {
-    PrintServices(ctx);
-    PrintTasks(ctx);
-  } else if (args.printStatus) {
-    PrintServiceStatuses(ctx, runtime);
-  } else if (args.upCommand) {
-    if (args.upServicesList.empty()) {
-      StartAllServices(ctx, runtime);
-    } else {
-      Pipeline pipeline(ctx, runtime);
-      for (auto& name : args.upServicesList) {
-        auto* service = ctx.GetService(name);
-        if (!service) {
-          throw std::runtime_error("No such service: " + name);
-        }
-        Plan::PlanStartService(ctx, pipeline, *service);
-      }
-      pipeline.Execute();
-    }
-  } else if (args.downCommand) {
-    if (args.downServicesList.empty()) {
-      StopAllServices(ctx, runtime);
-    } else {
-      Pipeline pipeline(ctx, runtime);
-      for (auto& name : args.downServicesList) {
-        auto* service = ctx.GetService(name);
-        if (!service) {
-          throw std::runtime_error("No such service: " + name);
-        }
-        Plan::PlanStopService(ctx, pipeline, *service);
-      }
-      pipeline.Execute();
-    }
-  } else if (!args.runList.empty()) {
-    Pipeline pipeline(ctx, runtime);
-    for (const auto& taskName : args.runList) {
-      auto* task = ctx.GetTask(taskName);
-      if (!task) {
-        throw std::runtime_error("No such task: " + taskName);
-      }
-      if (task->hidden) {
-        throw std::runtime_error("Can not run hidden task: " + taskName);
-      }
-      Plan::PlanTask(ctx, pipeline, *task);
-    }
-    pipeline.Execute();
-  }
-}
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -253,11 +66,20 @@ int main(int argc, char* argv[]) {
   }
   fs::current_path(currentPath);
 
+  // Композиционный корень: платформенные порты поднимаются до парсинга
+  // environment.yml, т.к. Service/Task получают порты в конструкторах.
+  // Конструкторы адаптеров не имеют побочных эффектов.
+  PlatformFactory factory;
+  auto ownedRuntime = factory.CreateRuntime();
+  auto menuInput = factory.CreateMenuInput();
+  Runtime& runtime = ownedRuntime->GetRuntime();
+
   // Override env
   std::unordered_map<std::string, std::string> env;
   fs::path dotEnvFile = currentPath / args.dotEnvFile;
+  std::unique_ptr<IDotEnvParser> dotEnvParser = std::make_unique<DotEnvParser>();
   try {
-    Parser::ParseDotEnvFile(dotEnvFile, env);
+    env = dotEnvParser->Parse(dotEnvFile);
   } catch (const std::exception& e) {
     Console::Info("Could not parse .env file " + dotEnvFile.string() + ": " + e.what());
     return 1;
@@ -267,33 +89,33 @@ int main(int argc, char* argv[]) {
   }
 
   // Setup context
-  std::vector<std::unique_ptr<Service>> services;
-  std::vector<std::unique_ptr<Task>> tasks;
   fs::path environmentFile = currentPath / args.environmentFile;
+  std::unique_ptr<IEnvironmentParser> environmentParser =
+      std::make_unique<YamlEnvironmentParser>(runtime.shellRunner, runtime.processManager, runtime.clock);
+  ParsedEnvironment parsed;
   try {
-    Parser::ParseEnvironmentYmlFile(environmentFile, env, services, tasks);
+    parsed = environmentParser->Parse(environmentFile, env);
   } catch (const std::exception& e) {
     Console::Info("Could not parse environment file " + environmentFile.string() + ": " + e.what());
     return 1;
   }
 
-  ApplicationContext context(std::move(currentPath), std::move(env), std::move(services), std::move(tasks));
+  ApplicationContext context(
+      std::move(currentPath), std::move(env), std::move(parsed.services), std::move(parsed.tasks));
 
-  WindowsShellRunner shellRunner;
-  WindowsProcessManager processManager;
-  SystemClock clock;
-  Runtime runtime{shellRunner, processManager, clock};
+  CommandExecutor executor(*menuInput, context, runtime);
 
   // Run
   if (args.HasSpecificCommands()) {
     try {
-      ExecuteCommands(context, args, runtime);
+      executor.Execute(args);
     } catch (const std::exception& e) {
       Console::Info("Error: {}", e.what());
       return 1;
     }
   } else {
-    Menu::RunLoop(context, runtime);
+    Menu::MenuLoop menuLoop(*menuInput, context, runtime);
+    menuLoop.Run();
   }
 
   return 0;

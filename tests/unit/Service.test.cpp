@@ -19,35 +19,35 @@ std::vector<ProcessDescriptor> AppSnapshot() {
   return procs;
 }
 
-Service MakeStartedService() {
+Service MakeStartedService(testing::TestRuntime& rt) {
   ServiceDefinition def;
   def.name = "app";
   def.workingDirectory = "C:/srv";
   def.environment = std::unordered_map<std::string, std::string>{{"SVC", "1"}};
   def.utf8 = true;
   def.startCommand.command = {"serve", "--x"};
-  return Service(std::move(def));
+  return Service(std::move(def), rt.shell, rt.processManager, rt.clock);
 }
 
 }  // namespace
 
 TEST_CASE("Service::Start no-op when already UP by filter", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   service.definition.processFilter = Processes::ProcessFilter().WithExecutablePattern("app.exe");
   auto snapshot = AppSnapshot();
 
-  service.Start(rt.runtime, snapshot);
+  service.Start(snapshot);
 
   REQUIRE(rt.shell.calls.empty());
 }
 
 TEST_CASE("Service::Start maps spec without process filter", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   auto snapshot = EmptySnapshot();
 
-  service.Start(rt.runtime, snapshot);
+  service.Start(snapshot);
 
   REQUIRE(rt.shell.calls.size() == 1);
   const RunSpec& spec = rt.shell.calls[0];
@@ -66,7 +66,7 @@ TEST_CASE("Service::Start maps spec without process filter", "[unit][service]") 
 
 TEST_CASE("Service::Start maps explicit command overrides", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   ServiceCommandDefinition& cmd = service.definition.startCommand;
   cmd.workingDirectory = "C:/cmdwd";
   cmd.environment = std::unordered_map<std::string, std::string>{{"CMD", "2"}};
@@ -77,7 +77,7 @@ TEST_CASE("Service::Start maps explicit command overrides", "[unit][service]") {
   cmd.timeout = 5.5f;
   auto snapshot = EmptySnapshot();
 
-  service.Start(rt.runtime, snapshot);
+  service.Start(snapshot);
 
   const RunSpec& spec = rt.shell.calls[0];
   REQUIRE(spec.workingDirectory == "C:/cmdwd");
@@ -92,12 +92,12 @@ TEST_CASE("Service::Start maps explicit command overrides", "[unit][service]") {
 
 TEST_CASE("Service::Start waits for process with 500ms interval", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   service.definition.processFilter = Processes::ProcessFilter().WithExecutablePattern("app.exe");
   rt.processManager.existsScript = {false, false, true};
   auto snapshot = EmptySnapshot();
 
-  service.Start(rt.runtime, snapshot);
+  service.Start(snapshot);
 
   REQUIRE(rt.shell.calls.size() == 1);
   REQUIRE(rt.processManager.existsCalls == 3);
@@ -107,35 +107,35 @@ TEST_CASE("Service::Start waits for process with 500ms interval", "[unit][servic
 TEST_CASE("Service::Start validates run result", "[unit][service]") {
   {
     testing::TestRuntime rt;
-    Service service = MakeStartedService();
+    Service service = MakeStartedService(rt);
     rt.shell.defaultResult = RunResult{.exitCode = std::nullopt, .timedOut = true, .errorCode = std::nullopt};
     auto snapshot = EmptySnapshot();
-    REQUIRE_THROWS_WITH(service.Start(rt.runtime, snapshot), "Start command timed out");
+    REQUIRE_THROWS_WITH(service.Start(snapshot), "Start command timed out");
   }
   {
     testing::TestRuntime rt;
-    Service service = MakeStartedService();
+    Service service = MakeStartedService(rt);
     service.definition.startCommand.exitCodes = {0, 3};
     rt.shell.defaultResult = RunResult{.exitCode = 9, .timedOut = false, .errorCode = std::nullopt};
     auto snapshot = EmptySnapshot();
-    REQUIRE_THROWS_WITH(service.Start(rt.runtime, snapshot), "Start command exited with code: 9");
+    REQUIRE_THROWS_WITH(service.Start(snapshot), "Start command exited with code: 9");
   }
   {
     testing::TestRuntime rt;
-    Service service = MakeStartedService();
+    Service service = MakeStartedService(rt);
     rt.shell.defaultResult = RunResult{.exitCode = 0, .timedOut = false, .errorCode = 2u};
     auto snapshot = EmptySnapshot();
-    REQUIRE_THROWS_WITH(service.Start(rt.runtime, snapshot), "Start command failed: error 2");
+    REQUIRE_THROWS_WITH(service.Start(snapshot), "Start command failed: error 2");
   }
 }
 
 TEST_CASE("Service::Stop no-op when filter matches no process", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   service.definition.processFilter = Processes::ProcessFilter().WithExecutablePattern("app.exe");
   auto snapshot = EmptySnapshot();
 
-  service.Stop(rt.runtime, snapshot);
+  service.Stop(snapshot);
 
   REQUIRE(rt.shell.calls.empty());
   REQUIRE(rt.processManager.terminateCallsCount == 0);
@@ -144,14 +144,14 @@ TEST_CASE("Service::Stop no-op when filter matches no process", "[unit][service]
 
 TEST_CASE("Service::Stop prefers stop-command over filter", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   service.definition.processFilter = Processes::ProcessFilter().WithExecutablePattern("app.exe");
   ServiceCommandDefinition stop;
   stop.command = {"shutdown"};
   service.definition.stopCommand = stop;
   auto snapshot = AppSnapshot();
 
-  service.Stop(rt.runtime, snapshot);
+  service.Stop(snapshot);
 
   REQUIRE(rt.shell.calls.size() == 1);
   REQUIRE(rt.shell.calls[0].command == "shutdown");
@@ -165,12 +165,12 @@ TEST_CASE("Service::Stop prefers stop-command over filter", "[unit][service]") {
 
 TEST_CASE("Service::Stop without stop-command terminates by filter and waits", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   service.definition.processFilter = Processes::ProcessFilter().WithExecutablePattern("app.exe");
   rt.processManager.existsScript = {true, false};
   auto snapshot = AppSnapshot();
 
-  service.Stop(rt.runtime, snapshot);
+  service.Stop(snapshot);
 
   REQUIRE(rt.shell.calls.empty());
   REQUIRE(rt.processManager.terminateCallsCount == 1);
@@ -180,12 +180,12 @@ TEST_CASE("Service::Stop without stop-command terminates by filter and waits", "
 
 TEST_CASE("Service::Stop with neither stop-command nor filter prints notice", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   auto snapshot = EmptySnapshot();
   std::string text;
   {
     testing::CapturedStdout capture;
-    service.Stop(rt.runtime, snapshot);
+    service.Stop(snapshot);
     text = capture.Text();
   }
   REQUIRE(text.find("-- Can not stop app - no stop-command and no process-filter specified") != std::string::npos);
@@ -195,7 +195,7 @@ TEST_CASE("Service::Stop with neither stop-command nor filter prints notice", "[
 
 TEST_CASE("Service::Stop timeout keeps current (misleading) message", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   ServiceCommandDefinition stop;
   stop.command = {"shutdown"};
   service.definition.stopCommand = stop;
@@ -203,27 +203,27 @@ TEST_CASE("Service::Stop timeout keeps current (misleading) message", "[unit][se
   auto snapshot = EmptySnapshot();
 
   // Current behavior: stop failures are reported with "Start command ..." text.
-  REQUIRE_THROWS_WITH(service.Stop(rt.runtime, snapshot), "Start command timed out");
+  REQUIRE_THROWS_WITH(service.Stop(snapshot), "Start command timed out");
 }
 
 TEST_CASE("Service::WaitForHealthy true without healthcheck", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
 
-  REQUIRE(service.WaitForHealthy(rt.runtime) == true);
+  REQUIRE(service.WaitForHealthy() == true);
   REQUIRE(rt.shell.calls.empty());
 }
 
 TEST_CASE("Service::WaitForHealthy succeeds on first attempt with inherited settings", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   HealthcheckDefinition hc;
   hc.command = {"ping"};
   hc.interval = 2.0f;
   hc.timeout = 30.0f;
   service.definition.healthcheck = hc;
 
-  REQUIRE(service.WaitForHealthy(rt.runtime) == true);
+  REQUIRE(service.WaitForHealthy() == true);
   REQUIRE(rt.shell.calls.size() == 1);
   const RunSpec& spec = rt.shell.calls[0];
   REQUIRE(spec.command == "ping");
@@ -237,7 +237,7 @@ TEST_CASE("Service::WaitForHealthy succeeds on first attempt with inherited sett
 
 TEST_CASE("Service::WaitForHealthy retries every interval", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   HealthcheckDefinition hc;
   hc.command = {"ping"};
   hc.interval = 1.5f;
@@ -249,7 +249,7 @@ TEST_CASE("Service::WaitForHealthy retries every interval", "[unit][service]") {
       RunResult{.exitCode = 0, .timedOut = false, .errorCode = std::nullopt},
   };
 
-  REQUIRE(service.WaitForHealthy(rt.runtime) == true);
+  REQUIRE(service.WaitForHealthy() == true);
   REQUIRE(rt.shell.calls.size() == 3);
   REQUIRE(rt.clock.sleeps == std::vector<long long>{1500, 1500});
   REQUIRE(rt.clock.now == 3000);
@@ -257,7 +257,7 @@ TEST_CASE("Service::WaitForHealthy retries every interval", "[unit][service]") {
 
 TEST_CASE("Service::WaitForHealthy returns false on timeout", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   HealthcheckDefinition hc;
   hc.command = {"ping"};
   hc.interval = 1.0f;
@@ -265,14 +265,14 @@ TEST_CASE("Service::WaitForHealthy returns false on timeout", "[unit][service]")
   service.definition.healthcheck = hc;
   rt.shell.defaultResult = RunResult{.exitCode = 1, .timedOut = false, .errorCode = std::nullopt};
 
-  REQUIRE(service.WaitForHealthy(rt.runtime) == false);
+  REQUIRE(service.WaitForHealthy() == false);
   REQUIRE(rt.shell.calls.size() == 1);
   REQUIRE(rt.clock.sleeps == std::vector<long long>{1000});
 }
 
 TEST_CASE("Service::WaitForHealthy honors healthcheck overrides and exit codes", "[unit][service]") {
   testing::TestRuntime rt;
-  Service service = MakeStartedService();
+  Service service = MakeStartedService(rt);
   HealthcheckDefinition hc;
   hc.command = {"a", "b"};
   hc.workingDirectory = "C:/hc";
@@ -284,35 +284,11 @@ TEST_CASE("Service::WaitForHealthy honors healthcheck overrides and exit codes",
   service.definition.healthcheck = hc;
   rt.shell.defaultResult = RunResult{.exitCode = 2, .timedOut = false, .errorCode = std::nullopt};
 
-  REQUIRE(service.WaitForHealthy(rt.runtime) == true);
+  REQUIRE(service.WaitForHealthy() == true);
   const RunSpec& spec = rt.shell.calls[0];
   REQUIRE(spec.command == "a && b");
   REQUIRE(spec.workingDirectory == "C:/hc");
   REQUIRE(spec.environment.at("HC") == "1");
   REQUIRE(spec.environment.size() == 1);
   REQUIRE(spec.utf8 == false);
-}
-
-TEST_CASE("Wait loops print filter description", "[unit][service][wait]") {
-  testing::TestRuntime rt;
-  rt.processManager.existsScript = {false, true};
-  auto filter = Processes::ProcessFilter().WithExecutablePattern("app.exe");
-  std::string text;
-  {
-    testing::CapturedStdout capture;
-    Processes::WaitForActiveProcess(rt.processManager, rt.clock, filter);
-    text = capture.Text();
-  }
-  REQUIRE(text.find("-- Wait: app.exe") != std::string::npos);
-
-  rt.processManager.existsScript = {true, false};
-  rt.processManager.existsScriptIndex = 0;
-  auto argsFilter = Processes::ProcessFilter().WithCommandLineArgsPattern("*-x*");
-
-  {
-    testing::CapturedStdout capture;
-    Processes::WaitForNoActiveProcess(rt.processManager, rt.clock, argsFilter);
-    text = capture.Text();
-  }
-  REQUIRE(rt.clock.sleeps.size() == 2);  // one sleep per iteration
 }

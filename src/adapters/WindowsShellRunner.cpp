@@ -14,7 +14,7 @@
 #include <unordered_map>
 
 #include "platform/ShellRunnerCommon.hpp"
-#include "platform/WindowsShellRunner.hpp"
+#include "adapters/WindowsShellRunner.hpp"
 #include "console/Utf8Guard.hpp"
 #include "util/StringUtils.hpp"
 

@@ -1,24 +1,17 @@
-#include <algorithm>
-#include <cctype>
+#include "menu/MenuRunner.hpp"
+
 #include <exception>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
-#include <format>
-#include <functional>
 
 #include "ApplicationContext.hpp"
 #include "Pipeline.hpp"
+#include "Runtime.hpp"
 #include "console/Color.hpp"
 #include "console/Console.hpp"
-#include "menu/MenuItem.hpp"
 #include "menu/MenuState.hpp"
-#include "platform/MenuInput.hpp"
-
-using namespace devkit::Menu;
+#include "ports/IMenuInput.hpp"
 
 namespace devkit::Menu {
 
@@ -48,21 +41,11 @@ inline void ClearFrame() {
 
 }  // namespace
 
-// Возвращает true, если что-то выбрано в меню.
-// Навигация: стрелки вверх/вниз — курсор, PgUp/PgDn — курсор на экран
-// (размер экрана зависит от высоты терминала; если весь список умещается в
-// один экран, PgDn/PgUp работают как End/Home), Home/End — начало/конец
-// списка, вправо — отметить, влево — снять
-// отметку, enter — запустить отмеченные в порядке выбора (или текущий пункт,
-// если не отмечено ничего), r — перестроить меню, esc/q — выход.
-// ioCursor — позиция курсора между отрисовками: стартовое значение задаёт
-// начальную позицию, при выходе записывается итоговая (Render выполняет
-// клампинг в пределы нового списка).
-bool Show(const std::function<void(std::vector<MenuItem>&)>& buildMenu,
-          ApplicationContext& appContext,
-          Runtime& runtime,
-          int& ioCursor) {
-  if (!MenuInput::IsInteractiveTerminal()) {
+MenuRunner::MenuRunner(IMenuInput& menuInput, ApplicationContext& appContext, Runtime& runtime)
+    : menuInput(menuInput), appContext(appContext), runtime(runtime) {}
+
+bool MenuRunner::Show(const MenuBuilderFn& buildMenu, int& ioCursor) {
+  if (!menuInput.IsInteractiveTerminal()) {
     throw std::runtime_error("Menu requires an interactive terminal");
   }
 
@@ -73,7 +56,7 @@ bool Show(const std::function<void(std::vector<MenuItem>&)>& buildMenu,
   bool anySelected = false;
 
   {
-    MenuInput::RawMode rawGuard;
+    auto rawGuard = menuInput.CreateRawMode();
     CursorRestorer cursorRestorer;
 
     auto render = [&]() {
@@ -89,7 +72,7 @@ bool Show(const std::function<void(std::vector<MenuItem>&)>& buildMenu,
     render();
 
     while (true) {
-      MenuKey key = MenuInput::ReadKey();
+      MenuKey key = menuInput.ReadKey();
       MenuCommand command = state.HandleKey(key, [&]() { buildMenu(items); });
       switch (command) {
         case MenuCommand::Quit:
@@ -98,7 +81,7 @@ bool Show(const std::function<void(std::vector<MenuItem>&)>& buildMenu,
 
         case MenuCommand::Run: {
           ClearFrame();
-          rawGuard.Restore();
+          rawGuard->Restore();
           std::cout << SHOW_CURSOR_SEQ << std::flush;
           anySelected = true;
           ioCursor = state.cursor;
@@ -110,7 +93,7 @@ bool Show(const std::function<void(std::vector<MenuItem>&)>& buildMenu,
             try {
               item.pipelineAction(appContext, pipeline);
             } catch (const std::exception& e) {
-              Info("-- Incorrect pipeline: {}", e.what());
+              Console::Info("-- Incorrect pipeline: {}", e.what());
               correctPipeline = false;
             }
           }
@@ -118,7 +101,7 @@ bool Show(const std::function<void(std::vector<MenuItem>&)>& buildMenu,
             try {
               pipeline.Execute();
             } catch (const std::exception& e) {
-              Info("{}: {}", Color::Red("Error"), e.what());
+              Console::Info("{}: {}", Console::Color::Red("Error"), e.what());
               return true;
             }
           }

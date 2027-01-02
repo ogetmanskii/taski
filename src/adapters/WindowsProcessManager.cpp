@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "platform/WindowsProcesses.hpp"
+#include "adapters/WindowsProcessManager.hpp"
 #include "processes/ProcessDescriptor.hpp"
 #include "processes/ProcessFilter.hpp"
 

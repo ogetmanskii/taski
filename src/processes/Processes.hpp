@@ -2,9 +2,6 @@
 
 #include <vector>
 
-#include "console/Console.hpp"
-#include "ports/IClock.hpp"
-#include "ports/IProcessManager.hpp"
 #include "processes/ProcessDescriptor.hpp"
 #include "processes/ProcessFilter.hpp"
 
@@ -18,20 +15,5 @@ inline bool ProcessExists(std::vector<ProcessDescriptor>& processes, ProcessFilt
     }
   }
   return false;
-}
-
-// Циклы ожидания — переносимая логика поверх портов (fake clock в тестах).
-inline void WaitForNoActiveProcess(IProcessManager& processManager, IClock& clock, ProcessFilter& processFilter) {
-  Console::Info("-- Wait: {}", processFilter.Describe());
-  while (processManager.ProcessExists(processFilter)) {
-    clock.SleepMs(500);
-  }
-}
-
-inline void WaitForActiveProcess(IProcessManager& processManager, IClock& clock, ProcessFilter& processFilter) {
-  Console::Info("-- Wait: {}", processFilter.Describe());
-  while (!processManager.ProcessExists(processFilter)) {
-    clock.SleepMs(500);
-  }
 }
 }  // namespace devkit::Processes

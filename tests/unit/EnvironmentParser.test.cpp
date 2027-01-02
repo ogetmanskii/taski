@@ -5,10 +5,11 @@
 #include <unordered_map>
 #include <vector>
 
-#include "parser/EnvironmentParser.hpp"
+#include "TestRuntime.hpp"
+#include "TestUtils.hpp"
+#include "adapters/YamlEnvironmentParser.hpp"
 #include "service/Service.hpp"
 #include "task/Task.hpp"
-#include "TestUtils.hpp"
 
 using namespace devkit;
 using devkit::Processes::ProcessDescriptor;
@@ -16,26 +17,28 @@ using devkit::Processes::ProcessDescriptor;
 namespace {
 
 struct ParseResult {
-  std::vector<std::unique_ptr<Service>> services;
-  std::vector<std::unique_ptr<Task>> tasks;
+  testing::TestRuntime rt;
+  ParsedEnvironment parsed;
   std::string stdoutText;
 };
 
-ParseResult ParseYaml(const std::string& yaml, const std::unordered_map<std::string, std::string>& env = {}) {
+std::unique_ptr<ParseResult> ParseYaml(const std::string& yaml,
+                                       const std::unordered_map<std::string, std::string>& env = {}) {
   testing::TempDir temp;
   auto file = temp.Write("environment.yml", yaml);
-  ParseResult result;
+  auto result = std::make_unique<ParseResult>();
+  YamlEnvironmentParser parser(result->rt.shell, result->rt.processManager, result->rt.clock);
   {
     testing::CapturedStdout capture;
-    Parser::ParseEnvironmentYmlFile(file, env, result.services, result.tasks);
-    result.stdoutText = capture.Text();
+    result->parsed = parser.Parse(file, env);
+    result->stdoutText = capture.Text();
   }
   return result;
 }
 
 Task* FindTask(const ParseResult& result, const std::string& name) {
-  for (auto& task : result.tasks) {
-    if (task->name == name) {
+  for (auto& task : result.parsed.tasks) {
+    if (task->definition.name == name) {
       return task.get();
     }
   }
@@ -52,8 +55,8 @@ services:
     stop: pg_ctl stop
 )YAML");
 
-  REQUIRE(result.services.size() == 1);
-  auto& def = result.services[0]->definition;
+  REQUIRE(result->parsed.services.size() == 1);
+  auto& def = result->parsed.services[0]->definition;
   REQUIRE(def.name == "db");
   REQUIRE(def.startCommand.command == std::vector<std::string>{"pg_ctl start"});
   REQUIRE(def.startCommand.createNewProcessGroup == true);
@@ -82,8 +85,8 @@ services:
     stop: [stop a, stop b]
 )YAML");
 
-  REQUIRE(result.services.size() == 1);
-  auto& def = result.services[0]->definition;
+  REQUIRE(result->parsed.services.size() == 1);
+  auto& def = result->parsed.services[0]->definition;
   REQUIRE(def.startCommand.command == std::vector<std::string>{"first command", "second continued"});
   REQUIRE(def.stopCommand->command == std::vector<std::string>{"stop a", "stop b"});
 }
@@ -107,8 +110,8 @@ services:
       exit-codes: [0, 2]
 )YAML");
 
-  REQUIRE(result.services.size() == 1);
-  auto& cmd = result.services[0]->definition.startCommand;
+  REQUIRE(result->parsed.services.size() == 1);
+  auto& cmd = result->parsed.services[0]->definition.startCommand;
   REQUIRE(cmd.command == std::vector<std::string>{"bin\\pg_ctl start -D data", "echo \"Started!\""});
   REQUIRE(cmd.workingDirectory == "/srv");
   REQUIRE(cmd.environment.has_value());
@@ -137,8 +140,8 @@ services:
     start: run me
 )YAML");
 
-  REQUIRE(result.services.size() == 1);
-  auto& def = result.services[0]->definition;
+  REQUIRE(result->parsed.services.size() == 1);
+  auto& def = result->parsed.services[0]->definition;
   REQUIRE(def.name == "Custom Name");
   REQUIRE(def.group == "Core");
   REQUIRE(def.description == "Some description");
@@ -155,7 +158,7 @@ services:
     start: run me
 )YAML");
 
-  auto& def = result.services[0]->definition;
+  auto& def = result->parsed.services[0]->definition;
   REQUIRE(def.group == std::nullopt);
   REQUIRE(def.description == std::nullopt);
   REQUIRE(def.workingDirectory == std::filesystem::current_path().string());
@@ -176,7 +179,7 @@ services:
       cmd: pg_isready
 )YAML");
 
-  auto& def = result.services[0]->definition;
+  auto& def = result->parsed.services[0]->definition;
   REQUIRE(def.healthcheck.has_value());
   REQUIRE(def.healthcheck->command == std::vector<std::string>{"pg_isready"});
   REQUIRE(def.healthcheck->interval == 5.0f);
@@ -205,7 +208,7 @@ services:
       timeout: 15
 )YAML");
 
-  auto& hc = *result.services[0]->definition.healthcheck;
+  auto& hc = *result->parsed.services[0]->definition.healthcheck;
   REQUIRE(hc.command == std::vector<std::string>{"check one", "check two"});
   REQUIRE(hc.workingDirectory == "/hc");
   REQUIRE(hc.environment->at("PORT") == "5432");
@@ -223,7 +226,7 @@ services:
     process-filter: postgres.exe
 )YAML");
 
-  auto& def = result.services[0]->definition;
+  auto& def = result->parsed.services[0]->definition;
   REQUIRE(def.processFilter.has_value());
   // Scalar form is an executable pattern.
   ProcessDescriptor descriptor(L"C:/pg/bin/postgres.exe", L"-D data", L"C:/pg");
@@ -243,7 +246,7 @@ services:
       work-dir: C:/pg/*
 )YAML");
 
-  auto& def = result.services[0]->definition;
+  auto& def = result->parsed.services[0]->definition;
   REQUIRE(def.processFilter.has_value());
   ProcessDescriptor matching(L"C:/pg/bin/postgres.exe", L"bin\\postgres -D data", L"C:/pg/data");
   REQUIRE(def.processFilter->Matches(matching));
@@ -265,7 +268,7 @@ services:
       workingDirectory: C:/ignored
 )YAML");
 
-  auto& def = result.services[0]->definition;
+  auto& def = result->parsed.services[0]->definition;
   REQUIRE(def.processFilter.has_value());
   ProcessDescriptor descriptor(L"C:/anything/postgres.exe", L"whatever", L"X:/elsewhere");
   REQUIRE(def.processFilter->Matches(descriptor));
@@ -278,21 +281,21 @@ tasks:
     cmd: echo hello
 )YAML");
 
-  REQUIRE(result.tasks.size() == 1);
-  auto& task = *result.tasks[0];
-  REQUIRE(task.name == "hello");
-  REQUIRE(task.commands == std::vector<std::string>{"echo hello"});
-  REQUIRE(task.hidden == false);
-  REQUIRE(task.utf8 == false);
-  REQUIRE(task.group == std::nullopt);
-  REQUIRE(task.description == std::nullopt);
-  REQUIRE(task.dependsOn.empty());
-  REQUIRE(task.before.empty());
-  REQUIRE(task.after.empty());
-  REQUIRE(task.timeout == -1.0f);
-  REQUIRE(task.exitCodes.empty());
-  REQUIRE(task.env.has_value());
-  REQUIRE(task.env->empty());
+  REQUIRE(result->parsed.tasks.size() == 1);
+  auto& def = result->parsed.tasks[0]->definition;
+  REQUIRE(def.name == "hello");
+  REQUIRE(def.commands == std::vector<std::string>{"echo hello"});
+  REQUIRE(def.hidden == false);
+  REQUIRE(def.utf8 == false);
+  REQUIRE(def.group == std::nullopt);
+  REQUIRE(def.description == std::nullopt);
+  REQUIRE(def.dependsOn.empty());
+  REQUIRE(def.before.empty());
+  REQUIRE(def.after.empty());
+  REQUIRE(def.timeout == -1.0f);
+  REQUIRE(def.exitCodes.empty());
+  REQUIRE(def.env.has_value());
+  REQUIRE(def.env->empty());
 }
 
 TEST_CASE("EnvironmentParser parses task full definition", "[unit][parser]") {
@@ -320,20 +323,20 @@ tasks:
     exit-codes: [0, 1]
 )YAML");
 
-  auto& task = *result.tasks[0];
-  REQUIRE(task.name == "Real Name");
-  REQUIRE(task.group == "G");
-  REQUIRE(task.description == "D");
-  REQUIRE(task.hidden == true);
-  REQUIRE(task.utf8 == true);
-  REQUIRE(task.dependsOn == std::vector<std::string>{"dep-a", "dep-b"});
-  REQUIRE(task.before == std::vector<std::string>{"b1"});
-  REQUIRE(task.after == std::vector<std::string>{"a1", "a2"});
-  REQUIRE(task.commands == std::vector<std::string>{"one", "two"});
-  REQUIRE(task.workingDirectory == ".data");
-  REQUIRE(task.env->at("HELLO") == "world");
-  REQUIRE(task.timeout == 3.75f);
-  REQUIRE(task.exitCodes == std::vector<int>{0, 1});
+  auto& def = result->parsed.tasks[0]->definition;
+  REQUIRE(def.name == "Real Name");
+  REQUIRE(def.group == "G");
+  REQUIRE(def.description == "D");
+  REQUIRE(def.hidden == true);
+  REQUIRE(def.utf8 == true);
+  REQUIRE(def.dependsOn == std::vector<std::string>{"dep-a", "dep-b"});
+  REQUIRE(def.before == std::vector<std::string>{"b1"});
+  REQUIRE(def.after == std::vector<std::string>{"a1", "a2"});
+  REQUIRE(def.commands == std::vector<std::string>{"one", "two"});
+  REQUIRE(def.workingDirectory == ".data");
+  REQUIRE(def.env->at("HELLO") == "world");
+  REQUIRE(def.timeout == 3.75f);
+  REQUIRE(def.exitCodes == std::vector<int>{0, 1});
 }
 
 TEST_CASE("EnvironmentParser skips broken service without start", "[unit][parser]") {
@@ -345,10 +348,10 @@ services:
     start: run me
 )YAML");
 
-  REQUIRE(result.services.size() == 1);
-  REQUIRE(result.services[0]->definition.name == "good");
-  REQUIRE(result.stdoutText.find("Could not parse service:") != std::string::npos);
-  REQUIRE(result.stdoutText.find("no start command specified") != std::string::npos);
+  REQUIRE(result->parsed.services.size() == 1);
+  REQUIRE(result->parsed.services[0]->definition.name == "good");
+  REQUIRE(result->stdoutText.find("Could not parse service:") != std::string::npos);
+  REQUIRE(result->stdoutText.find("no start command specified") != std::string::npos);
 }
 
 TEST_CASE("EnvironmentParser skips broken task without cmd", "[unit][parser]") {
@@ -360,19 +363,19 @@ tasks:
     cmd: echo ok
 )YAML");
 
-  REQUIRE(result.tasks.size() == 1);
-  REQUIRE(FindTask(result, "good") != nullptr);
-  REQUIRE(result.stdoutText.find("Could not parse task:") != std::string::npos);
+  REQUIRE(result->parsed.tasks.size() == 1);
+  REQUIRE(FindTask(*result, "good") != nullptr);
+  REQUIRE(result->stdoutText.find("Could not parse task:") != std::string::npos);
 }
 
 TEST_CASE("EnvironmentParser ignores non-map items and missing sections", "[unit][parser]") {
   auto result = ParseYaml("services: just-a-string\ntasks: 42\n");
-  REQUIRE(result.services.empty());
-  REQUIRE(result.tasks.empty());
+  REQUIRE(result->parsed.services.empty());
+  REQUIRE(result->parsed.tasks.empty());
 
   auto empty = ParseYaml("{}\n");
-  REQUIRE(empty.services.empty());
-  REQUIRE(empty.tasks.empty());
+  REQUIRE(empty->parsed.services.empty());
+  REQUIRE(empty->parsed.tasks.empty());
 }
 
 TEST_CASE("EnvironmentParser substitutes inja variables from env", "[unit][parser]") {
@@ -385,7 +388,7 @@ services:
 )YAML",
                           {{"PGSQL_HOME", "C:/Postgres"}});
 
-  auto& def = result.services[0]->definition;
+  auto& def = result->parsed.services[0]->definition;
   REQUIRE(def.workingDirectory == "C:/Postgres");
   REQUIRE(def.startCommand.command == std::vector<std::string>{"C:/Postgres/bin/pg_ctl start"});
   ProcessDescriptor descriptor(L"C:/Postgres/bin/postgres.exe", L"", L"C:/");

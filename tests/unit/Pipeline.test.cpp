@@ -9,7 +9,7 @@
 #include "Pipeline.hpp"
 #include "TestRuntime.hpp"
 #include "TestUtils.hpp"
-#include "action/Action.hpp"
+#include "ports/IAction.hpp"
 
 using namespace devkit;
 
@@ -21,7 +21,7 @@ class Recorder {
 };
 std::vector<std::string> Recorder::runs;
 
-class TestAction : public Action {
+class TestAction : public IAction {
  public:
   TestAction(std::string description, bool counting, std::string throwMessage = "")
       : description(std::move(description)), counting(counting), throwMessage(std::move(throwMessage)) {}

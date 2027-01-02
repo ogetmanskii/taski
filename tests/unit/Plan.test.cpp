@@ -7,9 +7,10 @@
 #include <unordered_map>
 #include <vector>
 
-#include "Plan.hpp"
+#include "Pipeline.hpp"
 #include "TestRuntime.hpp"
 #include "TestUtils.hpp"
+#include "plan/Planner.hpp"
 #include "processes/ProcessDescriptor.hpp"
 
 using namespace devkit;
@@ -18,13 +19,15 @@ using devkit::Processes::ProcessDescriptor;
 namespace {
 
 struct PlanFixture {
-  testing::TestRuntime rt;
+  testing::TestRuntime& rt;
   std::vector<std::unique_ptr<Service>> services;
   std::vector<std::unique_ptr<Task>> tasks;
   std::unique_ptr<ApplicationContext> ctx;
 
-  PlanFixture(std::vector<std::unique_ptr<Service>> services, std::vector<std::unique_ptr<Task>> tasks)
-      : services(std::move(services)), tasks(std::move(tasks)) {
+  PlanFixture(testing::TestRuntime& rt,
+              std::vector<std::unique_ptr<Service>> services,
+              std::vector<std::unique_ptr<Task>> tasks)
+      : rt(rt), services(std::move(services)), tasks(std::move(tasks)) {
     rt.processManager.existsScript = {true};
     ctx = std::make_unique<ApplicationContext>(std::filesystem::path("C:/app"),
                                                std::unordered_map<std::string, std::string>{},
@@ -43,10 +46,11 @@ struct PlanFixture {
   }
 };
 
-std::unique_ptr<Service> ServiceWithStop(const std::string& name,
+std::unique_ptr<Service> ServiceWithStop(testing::TestRuntime& rt,
+                                         const std::string& name,
                                          const std::vector<std::string>& dependsOn = {},
                                          const std::string& healthcheck = "") {
-  auto service = testing::MakeServicePtr(name, dependsOn);
+  auto service = testing::MakeServicePtr(rt, name, dependsOn);
   ServiceCommandDefinition stop;
   stop.command = {"stop " + name};
   service->definition.stopCommand = stop;
@@ -60,16 +64,30 @@ std::unique_ptr<Service> ServiceWithStop(const std::string& name,
   return service;
 }
 
+std::unique_ptr<Task> MakeTask(testing::TestRuntime& rt,
+                               const std::string& name,
+                               std::vector<std::string> depends = {},
+                               std::vector<std::string> before = {},
+                               std::vector<std::string> after = {}) {
+  TaskDefinition def = testing::MakeTaskDefinition(name, {name});
+  def.dependsOn = std::move(depends);
+  def.before = std::move(before);
+  def.after = std::move(after);
+  return std::make_unique<Task>(std::move(def), rt.shell);
+}
+
 }  // namespace
 
 TEST_CASE("PlanStartService starts dependencies first (chain)", "[unit][plan]") {
+  testing::TestRuntime rt;
   std::vector<std::unique_ptr<Service>> services;
-  services.push_back(testing::MakeServicePtr("a"));
-  services.push_back(testing::MakeServicePtr("b", {"a"}));
-  PlanFixture f(std::move(services), {});
+  services.push_back(testing::MakeServicePtr(rt, "a"));
+  services.push_back(testing::MakeServicePtr(rt, "b", {"a"}));
+  PlanFixture f(rt, std::move(services), {});
 
   Pipeline pipeline = f.MakePipeline();
-  Plan::PlanStartService(*f.ctx, pipeline, *f.ctx->GetService("b"));
+  Planner planner(*f.ctx, pipeline);
+  planner.PlanStartService(*f.ctx->GetService("b"));
 
   {
     testing::CapturedStdout capture;
@@ -80,14 +98,16 @@ TEST_CASE("PlanStartService starts dependencies first (chain)", "[unit][plan]") 
 }
 
 TEST_CASE("PlanStartService deduplicates diamond dependencies", "[unit][plan]") {
+  testing::TestRuntime rt;
   std::vector<std::unique_ptr<Service>> services;
-  services.push_back(testing::MakeServicePtr("a"));
-  services.push_back(testing::MakeServicePtr("b", {"a"}));
-  services.push_back(testing::MakeServicePtr("c", {"a"}));
-  services.push_back(testing::MakeServicePtr("d", {"b", "c"}));
-  PlanFixture f(std::move(services), {});
+  services.push_back(testing::MakeServicePtr(rt, "a"));
+  services.push_back(testing::MakeServicePtr(rt, "b", {"a"}));
+  services.push_back(testing::MakeServicePtr(rt, "c", {"a"}));
+  services.push_back(testing::MakeServicePtr(rt, "d", {"b", "c"}));
+  PlanFixture f(rt, std::move(services), {});
   Pipeline pipeline = f.MakePipeline();
-  Plan::PlanStartService(*f.ctx, pipeline, *f.ctx->GetService("d"));
+  Planner planner(*f.ctx, pipeline);
+  planner.PlanStartService(*f.ctx->GetService("d"));
 
   {
     testing::CapturedStdout capture;
@@ -98,25 +118,29 @@ TEST_CASE("PlanStartService deduplicates diamond dependencies", "[unit][plan]") 
 }
 
 TEST_CASE("PlanStartService throws on missing dependency", "[unit][plan]") {
+  testing::TestRuntime rt;
   std::vector<std::unique_ptr<Service>> services;
-  services.push_back(testing::MakeServicePtr("b", {"ghost"}));
-  PlanFixture f(std::move(services), {});
+  services.push_back(testing::MakeServicePtr(rt, "b", {"ghost"}));
+  PlanFixture f(rt, std::move(services), {});
 
   Pipeline pipeline = f.MakePipeline();
-  REQUIRE_THROWS_WITH(Plan::PlanStartService(*f.ctx, pipeline, *f.ctx->GetService("b")), "No such service: ghost");
+  Planner planner(*f.ctx, pipeline);
+  REQUIRE_THROWS_WITH(planner.PlanStartService(*f.ctx->GetService("b")), "No such service: ghost");
 }
 
 TEST_CASE("PlanStartAllServices starts all services in dependency order", "[unit][plan]") {
+  testing::TestRuntime rt;
   std::vector<std::unique_ptr<Service>> services;
-  services.push_back(testing::MakeServicePtr("a"));
-  services.push_back(testing::MakeServicePtr("b", {"a"}));
-  PlanFixture f(std::move(services), {});
+  services.push_back(testing::MakeServicePtr(rt, "a"));
+  services.push_back(testing::MakeServicePtr(rt, "b", {"a"}));
+  PlanFixture f(rt, std::move(services), {});
 
   std::vector<ProcessDescriptor> aUp;
   aUp.push_back(ProcessDescriptor(L"C:/bin/a.exe", L"", L"C:/"));
   f.rt.processManager.snapshotScript = {{}, aUp};
   Pipeline pipeline = f.MakePipeline();
-  Plan::PlanStartAllServices(*f.ctx, pipeline);
+  Planner planner(*f.ctx, pipeline);
+  planner.PlanStartAllServices();
 
   {
     testing::CapturedStdout capture;
@@ -128,14 +152,16 @@ TEST_CASE("PlanStartAllServices starts all services in dependency order", "[unit
 }
 
 TEST_CASE("ensure-healthy post-action runs once per key", "[unit][plan]") {
+  testing::TestRuntime rt;
   std::vector<std::unique_ptr<Service>> services;
-  services.push_back(ServiceWithStop("s", {}, "hc s"));
-  PlanFixture f(std::move(services), {});
+  services.push_back(ServiceWithStop(rt, "s", {}, "hc s"));
+  PlanFixture f(rt, std::move(services), {});
 
   Pipeline pipeline = f.MakePipeline();
+  Planner planner(*f.ctx, pipeline);
   Service& s = *f.ctx->GetService("s");
-  Plan::PlanStartService(*f.ctx, pipeline, s);
-  Plan::PlanStartService(*f.ctx, pipeline, s);
+  planner.PlanStartService(s);
+  planner.PlanStartService(s);
 
   {
     testing::CapturedStdout capture;
@@ -147,19 +173,21 @@ TEST_CASE("ensure-healthy post-action runs once per key", "[unit][plan]") {
 }
 
 TEST_CASE("PlanStopAllServices stops in order reverse to start", "[unit][plan]") {
+  testing::TestRuntime rt;
   std::vector<ProcessDescriptor> snapshot;
   snapshot.push_back(ProcessDescriptor(L"C:/bin/a.exe", L"", L"C:/"));
   snapshot.push_back(ProcessDescriptor(L"C:/bin/b.exe", L"", L"C:/"));
 
   std::vector<std::unique_ptr<Service>> stopServices;
-  stopServices.push_back(ServiceWithStop("a"));
-  stopServices.push_back(ServiceWithStop("b", {"a"}));
-  PlanFixture f(std::move(stopServices), {});
+  stopServices.push_back(ServiceWithStop(rt, "a"));
+  stopServices.push_back(ServiceWithStop(rt, "b", {"a"}));
+  PlanFixture f(rt, std::move(stopServices), {});
 
   f.rt.processManager.snapshot = snapshot;
   f.rt.processManager.existsScript = {false};
   Pipeline pipeline = f.MakePipeline();
-  Plan::PlanStopAllServices(*f.ctx, pipeline);
+  Planner planner(*f.ctx, pipeline);
+  planner.PlanStopAllServices();
 
   {
     testing::CapturedStdout capture;
@@ -171,36 +199,19 @@ TEST_CASE("PlanStopAllServices stops in order reverse to start", "[unit][plan]")
 }
 
 TEST_CASE("PlanTask runs before/after unconditionally and deduplicates depends-on", "[unit][plan]") {
-  auto task = [&](const std::string& name,
-                  std::vector<std::string> depends = {},
-                  std::vector<std::string> before = {},
-                  std::vector<std::string> after = {}) {
-    return std::unique_ptr<Task>(new Task{.name = name,
-                                          .group = std::nullopt,
-                                          .description = std::nullopt,
-                                          .hidden = false,
-                                          .utf8 = false,
-                                          .dependsOn = std::move(depends),
-                                          .before = std::move(before),
-                                          .after = std::move(after),
-                                          .commands = std::vector<std::string>{name},
-                                          .workingDirectory = std::nullopt,
-                                          .env = std::nullopt,
-                                          .timeout = -1.0f,
-                                          .exitCodes = {}});
-  };
-
+  testing::TestRuntime rt;
   std::vector<std::unique_ptr<Task>> tasks;
-  tasks.push_back(task("z"));
-  tasks.push_back(task("x"));
-  tasks.push_back(task("y"));
-  tasks.push_back(task("t1", {"z"}, {"x"}, {"y"}));
-  PlanFixture f({}, std::move(tasks));
+  tasks.push_back(MakeTask(rt, "z"));
+  tasks.push_back(MakeTask(rt, "x"));
+  tasks.push_back(MakeTask(rt, "y"));
+  tasks.push_back(MakeTask(rt, "t1", {"z"}, {"x"}, {"y"}));
+  PlanFixture f(rt, {}, std::move(tasks));
   Pipeline pipeline = f.MakePipeline();
+  Planner planner(*f.ctx, pipeline);
   Task& t1 = *f.ctx->GetTask("t1");
 
-  Plan::PlanTask(*f.ctx, pipeline, t1);
-  Plan::PlanTask(*f.ctx, pipeline, t1);
+  planner.PlanTask(t1);
+  planner.PlanTask(t1);
 
   {
     testing::CapturedStdout capture;
@@ -212,21 +223,11 @@ TEST_CASE("PlanTask runs before/after unconditionally and deduplicates depends-o
 }
 
 TEST_CASE("PlanTask throws on missing before/after/depends task", "[unit][plan]") {
+  testing::TestRuntime rt;
   std::vector<std::unique_ptr<Task>> tasks;
-  tasks.push_back(std::unique_ptr<Task>(new Task{.name = "t",
-                                                 .group = std::nullopt,
-                                                 .description = std::nullopt,
-                                                 .hidden = false,
-                                                 .utf8 = false,
-                                                 .dependsOn = {},
-                                                 .before = {"ghost"},
-                                                 .after = {},
-                                                 .commands = {"t"},
-                                                 .workingDirectory = std::nullopt,
-                                                 .env = std::nullopt,
-                                                 .timeout = -1.0f,
-                                                 .exitCodes = {}}));
-  PlanFixture f({}, std::move(tasks));
+  tasks.push_back(MakeTask(rt, "t", {}, {"ghost"}, {}));
+  PlanFixture f(rt, {}, std::move(tasks));
   Pipeline pipeline = f.MakePipeline();
-  REQUIRE_THROWS_WITH(Plan::PlanTask(*f.ctx, pipeline, *f.ctx->GetTask("t")), "No such task: ghost");
+  Planner planner(*f.ctx, pipeline);
+  REQUIRE_THROWS_WITH(planner.PlanTask(*f.ctx->GetTask("t")), "No such task: ghost");
 }

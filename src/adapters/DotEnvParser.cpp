@@ -4,6 +4,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "adapters/DotEnvParser.hpp"
 #include "inja/environment.hpp"
 #include "nlohmann/json.hpp"
 #include "nlohmann/json_fwd.hpp"
@@ -24,14 +25,16 @@ std::string TrimWhitespace(const std::string& str) {
 }
 }  // namespace
 
-namespace devkit::Parser {
+namespace devkit {
 
-void ParseDotEnvFile(const fs::path& path, std::unordered_map<std::string, std::string>& outEnv) {
+std::unordered_map<std::string, std::string> DotEnvParser::Parse(const fs::path& path) {
   static inja::Environment injaEnv = GetInjaEnvironment();
+
+  std::unordered_map<std::string, std::string> env;
 
   std::ifstream file(path.string());
   if (!file.is_open()) {
-    return;
+    return env;
   }
 
   nlohmann::json jsonData;
@@ -50,8 +53,10 @@ void ParseDotEnvFile(const fs::path& path, std::unordered_map<std::string, std::
     std::string key = TrimWhitespace(line.substr(0, delimiterPos));
     std::string value = TrimWhitespace(line.substr(delimiterPos + 1));
 
-    outEnv[key] = injaEnv.render(value, jsonData);
-    jsonData[key] = outEnv[key];
+    env[key] = injaEnv.render(value, jsonData);
+    jsonData[key] = env[key];
   }
+
+  return env;
 }
-}  // namespace devkit::Parser
+}  // namespace devkit

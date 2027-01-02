@@ -1,17 +1,13 @@
-#pragma once
+#include "plan/Planner.hpp"
 
 #include <algorithm>
 #include <memory>
 #include <optional>
 #include <stdexcept>
-#include <string>
-#include <unordered_set>
-#include <vector>
 #include <utility>
 
 #include "ApplicationContext.hpp"
 #include "Pipeline.hpp"
-#include "action/Action.hpp"
 #include "action/CheckServiceAction.hpp"
 #include "action/RunTaskAction.hpp"
 #include "action/StartServiceAction.hpp"
@@ -19,66 +15,62 @@
 #include "service/Service.hpp"
 #include "task/Task.hpp"
 
-namespace devkit::Plan {
+namespace devkit {
 
-namespace {
+Planner::Planner(ApplicationContext& appContext, Pipeline& pipeline) : appContext(appContext), pipeline(pipeline) {}
 
-void GetAllDependsOnServices(ApplicationContext& ctx,
-                             Service& service,
-                             std::vector<std::string>& outServiceNames,
-                             std::unordered_set<std::string>& observed) {
+void Planner::GetAllDependsOnServices(Service& service,
+                                      std::vector<std::string>& outServiceNames,
+                                      std::unordered_set<std::string>& observed) {
   if (!observed.insert(service.definition.name).second) {
     return;
   }
   for (const std::string& dependsOnServiceName : service.definition.dependsOn) {
-    auto* service = ctx.GetService(dependsOnServiceName);
+    auto* service = appContext.GetService(dependsOnServiceName);
     if (!service) {
       throw std::runtime_error("No such service: " + dependsOnServiceName);
     }
-    GetAllDependsOnServices(ctx, *service, outServiceNames, observed);
+    GetAllDependsOnServices(*service, outServiceNames, observed);
     if (std::find(outServiceNames.begin(), outServiceNames.end(), dependsOnServiceName) == outServiceNames.end()) {
       outServiceNames.push_back(dependsOnServiceName);
     }
   }
 }
 
-std::vector<std::string> GetAllDependsOnServices(ApplicationContext& ctx, Service& service) {
+std::vector<std::string> Planner::GetAllDependsOnServices(Service& service) {
   std::vector<std::string> result;
   std::unordered_set<std::string> observed;
-  GetAllDependsOnServices(ctx, service, result, observed);
+  GetAllDependsOnServices(service, result, observed);
   return result;
 }
 
-void GetAllDependsOnTasks(ApplicationContext& ctx,
-                          Task& task,
-                          std::vector<std::string>& outTaskNames,
-                          std::unordered_set<std::string>& observed) {
-  if (!observed.insert(task.name).second) {
+void Planner::GetAllDependsOnTasks(Task& task,
+                                   std::vector<std::string>& outTaskNames,
+                                   std::unordered_set<std::string>& observed) {
+  if (!observed.insert(task.definition.name).second) {
     return;
   }
-  for (const std::string& dependsOnTaskName : task.dependsOn) {
-    auto* task = ctx.GetTask(dependsOnTaskName);
+  for (const std::string& dependsOnTaskName : task.definition.dependsOn) {
+    auto* task = appContext.GetTask(dependsOnTaskName);
     if (!task) {
       throw std::runtime_error("No such task: " + dependsOnTaskName);
     }
-    GetAllDependsOnTasks(ctx, *task, outTaskNames, observed);
+    GetAllDependsOnTasks(*task, outTaskNames, observed);
     if (std::find(outTaskNames.begin(), outTaskNames.end(), dependsOnTaskName) == outTaskNames.end()) {
       outTaskNames.push_back(dependsOnTaskName);
     }
   }
 }
 
-std::vector<std::string> GetAllDependsOnTasks(ApplicationContext& ctx, Task& task) {
+std::vector<std::string> Planner::GetAllDependsOnTasks(Task& task) {
   std::vector<std::string> result;
   std::unordered_set<std::string> observed;
-  GetAllDependsOnTasks(ctx, task, result, observed);
+  GetAllDependsOnTasks(task, result, observed);
   return result;
 }
 
-}  // namespace
-
-inline void PlanStartService(ApplicationContext& ctx, Pipeline& pipeline, Service& service) {
-  for (auto& dependsOnServiceName : GetAllDependsOnServices(ctx, service)) {
+void Planner::PlanStartService(Service& service) {
+  for (auto& dependsOnServiceName : GetAllDependsOnServices(service)) {
     if (pipeline.InsertKey("ensure-healthy: " + dependsOnServiceName)) {
       pipeline.PlanAction(std::make_unique<CheckServiceAction>(dependsOnServiceName, true));
     }
@@ -91,54 +83,52 @@ inline void PlanStartService(ApplicationContext& ctx, Pipeline& pipeline, Servic
   }
 }
 
-inline void PlanStopService(ApplicationContext& ctx, Pipeline& pipeline, Service& service) {
-  pipeline.PlanAction(std::make_unique<StopServiceAction>(service));
-}
+void Planner::PlanStopService(Service& service) { pipeline.PlanAction(std::make_unique<StopServiceAction>(service)); }
 
-inline void PlanTask(ApplicationContext& ctx, Pipeline& pipeline, Task& task) {
+void Planner::PlanTask(Task& task) {
   // Run before tasks
-  for (auto& beforeTaskName : task.before) {
-    auto* beforTask = ctx.GetTask(beforeTaskName);
+  for (auto& beforeTaskName : task.definition.before) {
+    auto* beforTask = appContext.GetTask(beforeTaskName);
     if (!beforTask) {
       throw std::runtime_error("No such task: " + beforeTaskName);
     }
-    PlanTask(ctx, pipeline, *beforTask);
+    PlanTask(*beforTask);
   }
   // Run dependsOn tasks
-  for (auto& dependsOnTaskName : GetAllDependsOnTasks(ctx, task)) {
-    auto* dependsOnTask = ctx.GetTask(dependsOnTaskName);
+  for (auto& dependsOnTaskName : GetAllDependsOnTasks(task)) {
+    auto* dependsOnTask = appContext.GetTask(dependsOnTaskName);
     if (pipeline.InsertKey("run-task: " + dependsOnTaskName)) {
       pipeline.PlanAction(std::make_unique<RunTaskAction>(*dependsOnTask));
     }
   }
   // Run task itself
-  pipeline.InsertKey("run-task: " + task.name);
+  pipeline.InsertKey("run-task: " + task.definition.name);
   pipeline.PlanAction(std::make_unique<RunTaskAction>(task));
   // Run after tasks
-  for (auto& afterTaskName : task.after) {
-    auto* afterTask = ctx.GetTask(afterTaskName);
+  for (auto& afterTaskName : task.definition.after) {
+    auto* afterTask = appContext.GetTask(afterTaskName);
     if (!afterTask) {
       throw std::runtime_error("No such task: " + afterTaskName);
     }
-    PlanTask(ctx, pipeline, *afterTask);
+    PlanTask(*afterTask);
   }
 }
 
-inline void PlanStartAllServices(ApplicationContext& ctx, Pipeline& pipeline) {
-  for (auto& service : ctx.GetServices()) {
-    PlanStartService(ctx, pipeline, *service);
+void Planner::PlanStartAllServices() {
+  for (auto& service : appContext.GetServices()) {
+    PlanStartService(*service);
   }
 }
 
-inline void PlanStopAllServices(ApplicationContext& ctx, Pipeline& pipeline) {
+void Planner::PlanStopAllServices() {
   // Остановка всех сервисов - в порядке, обратном запуску всех, с учетом зависимостей
-  std::vector<std::unique_ptr<Action>> actions;
-  actions.reserve(ctx.GetServices().size());
+  std::vector<std::unique_ptr<IAction>> actions;
+  actions.reserve(appContext.GetServices().size());
 
-  for (auto& servicePtr : ctx.GetServices()) {
+  for (auto& servicePtr : appContext.GetServices()) {
     Service& service = *servicePtr;
-    for (auto& dependsOnServiceName : GetAllDependsOnServices(ctx, service)) {
-      std::optional<Service*> dependsOnServiceOpt = ctx.GetService(dependsOnServiceName);
+    for (auto& dependsOnServiceName : GetAllDependsOnServices(service)) {
+      std::optional<Service*> dependsOnServiceOpt = appContext.GetService(dependsOnServiceName);
       if (dependsOnServiceOpt && pipeline.InsertKey("stop: " + dependsOnServiceName)) {
         actions.push_back(std::make_unique<StopServiceAction>(**dependsOnServiceOpt));
       }
@@ -152,4 +142,5 @@ inline void PlanStopAllServices(ApplicationContext& ctx, Pipeline& pipeline) {
     pipeline.PlanAction(std::move(*it));
   }
 }
-}  // namespace devkit::Plan
+
+}  // namespace devkit
